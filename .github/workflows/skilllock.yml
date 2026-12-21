@@ -1,0 +1,32 @@
+name: skilllock
+on: [push, pull_request]
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test
+      - name: Build release
+        run: cargo build --release
+      # Dogfood: this repo's own skills must match the committed lockfile.
+      # Audit threshold is critical because the vendored graphify skill
+      # legitimately grades high (API-key env vars, install commands).
+      - name: Verify locked skills have not changed silently
+        shell: bash
+        run: ./target/release/skilllock verify
+      - name: Audit skill permissions
+        shell: bash
+        run: ./target/release/skilllock audit --fail-on critical
