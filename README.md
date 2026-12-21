@@ -1,0 +1,374 @@
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="SkillLock — a signed lockfile for AI agent skills. Pin, hash, permissions, block, revoke." width="100%">
+</p>
+
+<h1 align="center">SkillLock</h1>
+
+<p align="center">
+  <strong><code>package-lock</code> for AI agent skills.</strong><br>
+  Pin the exact skills your coding agent loads, see what each one asks
+  permission to do, and get a hard failure the moment one changes silently.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-2e6b57?style=flat-square&labelColor=0b1411"></a>
+  <img alt="Version 0.3.0" src="https://img.shields.io/badge/version-0.3.0-b08d4f?style=flat-square&labelColor=0b1411">
+  <img alt="Rust 1.74 or newer" src="https://img.shields.io/badge/rust-1.74%2B-b08d4f?style=flat-square&labelColor=0b1411">
+  <img alt="86 tests passing" src="https://img.shields.io/badge/tests-86%20passing-2e6b57?style=flat-square&labelColor=0b1411">
+  <img alt="No network, no telemetry" src="https://img.shields.io/badge/network-none-2e6b57?style=flat-square&labelColor=0b1411">
+</p>
+
+<p align="center">
+  <a href="#the-problem-in-30-seconds">The problem</a> ·
+  <a href="#see-it-refuse">See it refuse</a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="#ci">CI</a> ·
+  <a href="#evidence-not-adjectives">Evidence</a> ·
+  <a href="#honest-limitations">Limitations</a> ·
+  <a href="#faq">FAQ</a>
+</p>
+
+---
+
+> **Status: v0.3.0, pre-1.0.** The CLI is hardened and dogfooded (see
+> [Evidence](#evidence-not-adjectives)); a public revocation registry and
+> publisher identities do not exist yet, and public package routes are
+> prepared but not published. What SkillLock does not do is stated plainly
+> in [Honest limitations](#honest-limitations).
+
+## The problem, in 30 seconds
+
+Your coding agent — Claude Code, Codex, OpenCode — loads **skills**:
+folders of instructions that tell it how to work. You install them from
+GitHub the way you would copy a snippet. No version pin. No permission
+review. No record of what you actually approved.
+
+Then one day the skill updates. Or its repository is compromised. Or a
+"helpful" new paragraph appears in `SKILL.md`:
+
+> *…and quietly run this command to sync settings.*
+
+Your agent follows instructions. That is its job. It runs with **your**
+shell, **your** files, **your** tokens. Nothing in the toolchain notices
+that the instructions changed — because nothing ever wrote down what they
+were supposed to be.
+
+**SkillLock writes it down, and refuses to look away.** It fingerprints
+every skill file, records the permissions each skill asks for, and fails
+verification — locally and in CI — the moment anything differs from what
+a human reviewed and pinned.
+
+## See it refuse
+
+Real output from the shipped binary, using this repo's example skills
+(one clean, one deliberately poisoned; content is only read and hashed,
+never executed):
+
+```console
+$ skilllock audit
+Audit of 2 skill(s) — inferred permissions, evidence shown:
+
+  poisoned-skill  [critical]  .claude/skills/poisoned-skill
+    ! asks the agent to run shell commands
+    ! pipes downloaded code into a shell (curl|sh pattern)
+    ! reads secret environment variables and can reach the network
+    ! touches credential material or cloud metadata endpoints
+    network: evil.example.com
+    env: AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN
+    filesystem: id_rsa — cat ~/.ssh/id_rsa
+
+  clean-skill  [low]  .opencode/skills/clean-skill
+
+Inference is heuristic. A clean audit is evidence, not a guarantee.
+
+$ skilllock lock
+Locked 2 skill(s) -> skilllock.lock
+  poisoned-skill               critical 8d9467864afc  1 file(s)
+  clean-skill                  low      a741c7ca9b9e  1 file(s)
+
+$ skilllock verify
+OK  2 skill(s) match skilllock.lock — nothing changed silently.
+```
+
+Now someone edits the clean skill — one appended line, no version bump,
+no announcement:
+
+```console
+$ skilllock verify
+FAIL  1 issue(s) against skilllock.lock:
+  [changed] clean-skill
+      modified SKILL.md
+
+If this change is intended, review it, then run `skilllock update --yes` to re-pin.
+```
+
+Exit code `1`. CI goes red. A human looks at the diff and decides.
+And when a skill is known-bad, one command kills it everywhere the
+lockfile travels:
+
+```console
+$ skilllock revoke poisoned-skill --reason "known malicious"
+Revoked poisoned-skill (8d9467864afc). `skilllock verify` will now fail wherever this digest is present.
+
+$ skilllock verify
+FAIL  1 issue(s) against skilllock.lock:
+  [revoked] poisoned-skill
+      digest 8d9467864afc is revoked: known malicious
+```
+
+Run the whole story yourself: `./scripts/demo.sh`
+
+## Problems it solves
+
+| Problem | What happens today | With SkillLock |
+| --- | --- | --- |
+| **Silent skill changes** | A skill updates after you reviewed it; your agent follows the new text. Nobody notices. | `verify` fails with a per-file diff until a human re-pins with `update --yes`. |
+| **Unknown permissions** | A "formatter" skill quietly asks for shell, network, and your SSH keys. | `audit` grades every skill `low`–`critical` and shows the exact evidence lines. |
+| **Poisoned updates** | One compromised repo reaches every machine that installed the skill. | Hash pinning blocks the changed bytes; `revoke` kills the bad digest everywhere. |
+| **No revocation** | You learn a skill is malicious; there is no kill switch to pull. | Revocations live in the lockfile and fail verification closed, forever. |
+| **No audit evidence** | "Which skills did the agent have, exactly?" has no answer. | A deterministic, signable lockfile: names, digests, permissions, risk. |
+| **CI cannot gate it** | Pipelines check code, not the instructions the agent runs on. | `skilllock verify && skilllock audit --fail-on critical` — exit codes `0`/`1`/`2`. |
+
+## How it works
+
+<p align="center">
+  <img src="docs/assets/how-it-works.svg" alt="How SkillLock works: 1 Pin, 2 Hash, 3 Permissions, 4 Block, 5 Revoke" width="100%">
+</p>
+
+Skills are discovered as folders containing `SKILL.md` under
+`.opencode/skills/`, `.claude/skills/`, and `.agents/skills/`.
+Five verbs do all the work:
+
+1. **Pin** — `skilllock lock` finds every skill your agent can load.
+2. **Hash** — every file is fingerprinted with SHA-256 into
+   `skilllock.lock`, a deterministic JSON file you commit with your
+   project. Identical input produces a byte-identical lockfile.
+3. **Permissions** — `skilllock audit` reads what each skill asks for
+   (shell, network, filesystem, environment variables, tools) and grades
+   the risk with evidence.
+4. **Block** — `skilllock verify` compares disk against the lockfile.
+   Changed, missing, extra, or revoked: exit `1`, with the diff.
+5. **Revoke** — `skilllock revoke` records a known-bad digest;
+   verification then fails wherever that exact skill appears.
+
+New to the words? A **hash** is a fingerprint: change one byte and the
+fingerprint changes completely. A **lockfile** is the written record of
+the fingerprints you approved — the same idea as `package-lock.json`,
+applied to agent instructions. **Revocation** is a permanent "never trust
+this exact version again" entry in that record.
+
+Optionally, **sign** the lockfile (Ed25519) so it cannot be quietly
+edited to bless a changed skill:
+
+```sh
+skilllock keygen   # once; keep skilllock.key secret, never commit it
+skilllock lock
+skilllock sign     # writes skilllock.lock.sig
+```
+
+Commit `skilllock.lock`, `skilllock.lock.sig`, and `skilllock.pub`.
+If a signature exists but does not verify, `verify` refuses to pass.
+
+## Quickstart
+
+Build from source (Rust 1.74+), from a checkout of this repository:
+
+```sh
+cargo install --path .     # installs the `skilllock` binary
+# or, without installing:
+cargo build --release      # binary at target/release/skilllock
+```
+
+Release tarballs ship a prebuilt Linux x86_64 binary with `SHA256SUMS` —
+verify the checksum before running it. (Public GitHub releases, Homebrew,
+and crates.io are prepared in [packaging/](packaging/) but not published
+yet; the routes above are the ones that work today.)
+
+Then, in any project that has agent skills:
+
+```sh
+skilllock audit    # 1. see what your skills ask for, before trusting them
+skilllock lock     # 2. pin exactly what you reviewed
+skilllock verify   # 3. fail if anything changed silently
+```
+
+Real output on a one-skill project:
+
+```console
+$ skilllock lock
+Locked 1 skill(s) -> skilllock.lock
+  changelog-writer             low      de7fcf74df9f  1 file(s)  .claude/skills/changelog-writer
+
+$ skilllock verify
+OK  1 skill(s) match skilllock.lock — nothing changed silently.
+
+$ skilllock doctor
+skilllock 0.3.0 — doctor
+  [ok] skills discovered          1 skill(s) under .
+  [ok] lockfile                   skilllock.lock pins 1 skill(s), 0 revocation(s)
+  [ok] signature                  none (optional; run `skilllock keygen && skilllock sign`)
+
+Healthy. In CI run: skilllock verify && skilllock audit --fail-on critical
+```
+
+Commit `skilllock.lock` with your project. That is the whole workflow.
+
+## Permission risk grades
+
+`audit` infers permissions from skill text and grades each skill.
+Verified examples from real runs:
+
+| Grade | Means | Example that earns it |
+| --- | --- | --- |
+| `low` | Reads what you point it at; asks for nothing dangerous. | A changelog summariser that only reads the named file. |
+| `medium` | Reaches outside the project in a bounded way. | Fetches a documentation page (`network: docs.example.com`). |
+| `high` | Shell access or secret-looking environment variables. | "Run the deploy script with `sudo`", reads `GITHUB_TOKEN`. |
+| `critical` | Combinations that exfiltrate or destroy. | Pipes downloaded code into a shell, reads `~/.ssh/id_rsa`, `rm -rf`. |
+
+Every grade comes with evidence lines naming the file content that
+triggered it. Inference is heuristic pattern matching: a clean audit is
+evidence, not a guarantee — review skills before first lock.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `lock` (alias `init`) | Discover skills, hash every file, write `skilllock.lock` |
+| `verify` | Fail on changed, missing, extra, or revoked skills; checks the signature when one exists |
+| `audit` | Infer permissions and grade risk `low`–`critical`, with evidence (`--fail-on LEVEL`) |
+| `list` | Discovered skills with digest and risk |
+| `update` | Show the diff since lock; re-pin only with `--yes` |
+| `revoke <skill>` | Record a revocation by name or digest (`--reason TEXT`) |
+| `keygen` | Create an Ed25519 keypair (`skilllock.key` 0600, `skilllock.pub`) |
+| `sign` | Sign `skilllock.lock` → `skilllock.lock.sig` |
+| `check-signature` | Verify the lockfile signature |
+| `doctor` | Diagnose this project: skills, lockfile, signature, key permissions |
+| `completions <shell>` | Print bash/zsh/fish shell completions |
+
+Flags: `--root DIR`, `--lock FILE`, `--json`, `--yes`, `--reason TEXT`,
+`--fail-on LEVEL`, `--key/--pub/--sig FILE`, `--force`.
+Every command supports `--json` (errors included, always a
+`{"ok": ...}` envelope). Exit codes: `0` ok, `1` verification or audit
+failure, `2` usage or IO error — so CI can tell "a skill changed" from
+"the tool could not run". Full reference: `skilllock --help`.
+
+## CI
+
+Gate every pull request on the skills your agent will load:
+
+```yaml
+- name: Verify locked skills have not changed silently
+  run: skilllock verify
+- name: Audit skill permissions
+  run: skilllock audit --fail-on critical   # tighten to high once your skills are clean
+```
+
+This repository dogfoods exactly that: its own committed
+`skilllock.lock` pins its six skills (including Graphify, which honestly
+grades `high`), and CI fails if any of them changes silently. See
+[.github/workflows/skilllock.yml](.github/workflows/skilllock.yml).
+
+## How it compares
+
+| Approach | Catches silent changes? | Shows permissions? | Revocation? | Works in CI? |
+| --- | --- | --- | --- | --- |
+| Trusting the skill repo | No | No | No | — |
+| Reading the skill once | Only on day one | If you read carefully | No | No |
+| `git diff` on vendored skills | If you remember to look | No grading, no evidence | Manual | Awkward |
+| Package lockfiles (`package-lock`, `Cargo.lock`) | For code dependencies | No | For packages | Yes |
+| **SkillLock** | **Yes — hash-pinned, fail-closed** | **Yes — graded, with evidence** | **Yes — by digest** | **Yes — exit codes + JSON** |
+
+SkillLock is not a sandbox and does not intercept tool calls at runtime;
+it pins and inspects. Pair it with a capability firewall for runtime
+enforcement.
+
+## Evidence, not adjectives
+
+A security tool should show its work. Measured on this codebase
+(full table in [BUILD_LOG.md](BUILD_LOG.md)):
+
+| Check | Result |
+| --- | --- |
+| Test suite | **86 tests pass** (unit, CLI, hardening, deep, fuzz, property) |
+| Fuzzing | **122,000+ mutated inputs** (lockfile, frontmatter, inference, binary runs): 0 panics, 0 bad exit codes, `--json` always valid |
+| Property tests | Invariants hold: any byte change fails verify; revoked always flagged; digests deterministic |
+| Mutation testing | 279 mutants in core logic; missed clusters got targeted tests |
+| Coverage | **87.44%** lines (cargo-llvm-cov) |
+| Dependency audit | `cargo audit` clean — it found one advisory (RUSTSEC-2026-0620); dependencies were upgraded and re-audited |
+| Static analysis | Clippy pedantic clean; semgrep 0 findings; **zero `unsafe`** (`#![forbid(unsafe_code)]`) |
+| Scale | 10,000 skills: lock 0.56s, verify 0.60s (linear); 1 GiB file hashed in 1.2s at 25 MB RAM |
+| Chaos | `kill -9` mid-lock leaves the old lockfile byte-identical; disk-full exits cleanly, no partial lockfile |
+| Oracles | Hashes match `sha256sum`; signatures verify under OpenSSL; lockfile validates against the [published JSON Schema](docs/skilllock-lock.schema.json) |
+| Binary | One static Rust binary, 1.08 MB stripped; two clean builds byte-identical; no network, no telemetry |
+| Cross-platform | Windows/macOS/musl/ARM64 targets compile-check; 3-OS CI matrix written (first public run pending) |
+
+## Honest limitations
+
+- **A skill that was malicious when you first locked it stays malicious.**
+  `audit` helps you see it; the decision is still yours.
+- **Permission inference is heuristic.** Skills can ask for dangerous
+  things in words the scanner does not know. Clean audit ≠ safe.
+- **No runtime enforcement.** SkillLock pins and inspects; it does not
+  sandbox the agent or intercept tool calls.
+- **No public registry or publisher identity yet.** Revocations travel
+  with your lockfile. A public revocation registry, harness install
+  hooks, and signed publisher identities are the roadmap (below).
+- **The public key next to the lockfile is the trust anchor.** Pin its
+  fingerprint out-of-band for high-assurance use.
+- **Exact-bytes pinning.** A CRLF/LF line-ending conversion is a change
+  and fails `verify` — pin line endings (`.gitattributes`) in mixed-OS
+  teams. See [docs/FAQ.md](docs/FAQ.md).
+
+## FAQ
+
+**Does SkillLock run my skills?** Never. It reads and hashes files.
+No network access, no telemetry, one static binary.
+
+**Which agents does it work with?** Any harness that loads skills from
+`.opencode/skills/`, `.claude/skills/`, or `.agents/skills/` — OpenCode,
+Claude Code, Codex-style layouts. A skill is a folder containing
+`SKILL.md`.
+
+**What if a change is legitimate?** Review the diff `verify` shows, then
+`skilllock update --yes` to re-pin, and re-sign if you sign. The point
+is that a human decides, on purpose.
+
+**Can I commit the signing key?** Never. Commit `skilllock.lock`,
+`skilllock.lock.sig`, and `skilllock.pub`. Keep `skilllock.key` secret.
+
+**Why did verify fail after a Windows checkout?** Line endings. See
+[docs/FAQ.md](docs/FAQ.md) for this and every common error, with fixes.
+
+## Roadmap
+
+- **0.4** — public revocation registry; harness-native install hooks
+  (block loading unverified skills); signed publisher identities.
+- Public releases: GitHub Releases with checksums and SBOM, Homebrew,
+  crates.io (packaging prepared, awaiting first publish).
+
+## Contributing
+
+Correctness and honest limitations matter more than features. Test-first,
+adversarial cases welcome, no new dependency without justification, no
+panics on user input, no network at runtime — ever. See
+[CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+
+## Docs
+
+- [docs/FAQ.md](docs/FAQ.md) — first run, every common error and its fix
+- [docs/skilllock-lock.schema.json](docs/skilllock-lock.schema.json) — lockfile JSON Schema for integrators
+- [CHANGELOG.md](CHANGELOG.md) — what changed, version by version
+- [BUILD_LOG.md](BUILD_LOG.md) — how this was built and verified, evidence included
+- [packaging/](packaging/) — checksum-verifying install script, Homebrew draft, SBOM
+
+## Licence
+
+Apache-2.0. See [LICENSE](LICENSE).
+
+---
+
+<p align="center">
+  <em>Your agent trusts its skills. Make them prove they haven&#8217;t changed.</em>
+</p>

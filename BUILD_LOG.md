@@ -1,0 +1,305 @@
+# Build log
+
+Honest record of how SkillLock was built: each step, who/what produced it,
+and the verification that was actually run. OpenCode steps name the model;
+coordinator steps are the supervising agent reviewing, testing, and fixing.
+
+## Step 0 — Setup (coordinator)
+
+- Project created at `~/workspace/skilllock` (did not exist; git initialised).
+- OpenCode: `npm install --prefix ~/workspace/.tools/opencode @opencode/cli@2.6.6`
+  (pinned, workspace-scoped, not global). Verified: `opencode --version`
+  → `opencode v2.6.6`; `opencode models` lists free models including
+  `opencode/deepseek-v4.1-flash-free` and `opencode/hy4-flash-free`.
+- Model choice: DeepSeek V4.1 Flash Free (zero retention per Dec 2026
+  research, 200K context) as primary coding model; Big Pickle avoided
+  (may be used to improve the model); Muse Ember avoided (30-day retention).
+  Smoke test result recorded below once complete.
+- Rust: rustup minimal stable installed to `~/workspace/.tools/`
+  (cargo 1.100.1, rustc 1.100.1, cc/gcc present). Language decision: Rust,
+  per product direction; single binary, minimal crates (sha2, serde,
+  serde_json, ed25519-dalek). Trade-off: slower compile iteration than
+  TypeScript, accepted for a security CLI that ships as one binary.
+- Graphify: `graphifyy==0.9.132` (pinned) installed in an isolated venv;
+  `graphify opencode install --project` wrote `.opencode/skills/graphify/`,
+  `.opencode/plugins/graphify.js`, and a graphify section in AGENTS.md.
+  Plugin inspected before use: it only prepends an echo reminder to the
+  first shell command when a graph exists; no network, no execution of
+  skill content.
+- Local skills authored by coordinator in `.opencode/skills/`:
+  tdd-debugging, ponytail-yagni, security-review, rust-quality,
+  release-checklist. No third-party skill packs installed.
+- AGENTS.md written by coordinator (spec, architecture, conventions,
+  definition of done), graphify section preserved.
+- Example fixtures: `examples/clean-skill` (read-only, low risk) and
+  `examples/poisoned-skill` (curl|sh, credential exfiltration, rm -rf —
+  must grade critical; never executed).
+
+
+## Step 1 — Core CLI (coordinator, after OpenCode free-tier stall)
+
+OpenCode free-model evidence: `opencode run --model
+opencode/deepseek-v4.1-flash-free` produced no output in 14 minutes
+(killed); `hy4-flash-free` produced no output in 170s (timeout);
+a third DeepSeek attempt with `--print-logs` hung 85s with no error.
+Provider/model catalogue fetch alone took ~3.3 minutes. Conclusion:
+free tier unresponsive in this environment at build time. Per plan,
+building locally and labelling authorship honestly; OpenCode + skills +
+AGENTS.md remain configured so the user can drive later steps with it.
+
+Produced locally: Cargo crate (sha2, serde, serde_json, ed25519-dalek —
+only approved crates), modules discover/hash/frontmatter/permissions/
+lockfile/sign/commands/main, commands lock/verify/audit/list/update/
+revoke/keygen/sign/check-signature, human + JSON output, exit codes
+0/1/2. Tests: 10 unit + 8 integration, all passing (`cargo test -j 2`).
+Bug found by tests: keygen read all of /dev/urandom (endless) and was
+OOM-killed; fixed to read exactly 32 bytes; signing test then passed.
+
+## Step 2 — Tests, demo, docs, CI (coordinator)
+
+- Integration tests (`tests/cli.rs`, 8): lock/verify pass, silent change
+  fails with diff, audit grades poisoned critical, revoke fails verify,
+  update requires --yes, signing roundtrip + lockfile tamper detection,
+  JSON modes, missing lockfile exit 2. Unit tests: 11. Total 19 passing.
+- `scripts/demo.sh`: audit -> lock -> verify -> keygen/sign -> tamper ->
+  verify FAIL -> restore -> revoke -> re-sign -> verify FAIL (revoked) ->
+  remove, update --yes, sign, verify OK. Recorded exit 0.
+- README with quickstart, command table, signing, threat model, honest
+  limitations. CI template `.github/workflows/skilllock.yml`
+  (build, verify, audit --fail-on high, test).
+- Permission calibration from dogfooding: shell-token matching gained a
+  word-boundary check ("nc" no longer fires inside "sync"); secret-env +
+  network alone grades high, critical is reserved for pipe-to-shell,
+  destructive delete, or credential-material access.
+- Dogfood: `skilllock list` on this repo — graphify skill grades high
+  (API-key env vars, pip install, network hosts in its docs), the five
+  locally authored skills grade low. Project's own `skilllock.lock`
+  committed; `skilllock verify` passes on the repo itself.
+- Quality gate: `cargo fmt --check` clean, `cargo clippy --all-targets
+  -- -D warnings` clean (one finding fixed), release binary ~1.0 MB.
+
+## Step 3 — Graphify passes (coordinator)
+
+- Mid-build: `graphify update .` -> 135 nodes, 260 edges, 18 communities.
+  Query "how does verify detect a silently changed skill" surfaced
+  cmd_verify -> discover/diff and the relevant tests. God nodes: Opts,
+  SkillEntry, Lockfile, infer().
+- Final: `graphify update .` -> 161 nodes, 284 edges, 19 communities.
+  `graphify explain cmd_verify` confirms verify = read lockfile ->
+  discover current -> diff, with signature check fail-closed in code.
+  Graph committed under `graphify-out/` (cache gitignored).
+
+## OpenCode status
+
+Configured and ready (AGENTS.md + 6 skills discovered by OpenCode's own
+skill rescan in its logs), but its free models produced no output across
+four attempts totalling ~20 minutes in this environment. All code in
+this build is therefore coordinator-written and coordinator-verified.
+Retry OpenCode later with:
+`opencode run --model opencode/deepseek-v4.1-flash-free "<task>"`
+from the project root; skills and guidance load automatically.
+
+## Step 4 — Hardening to release quality (0.2.0, coordinator)
+
+Baseline re-verified before changes: 19 tests pass, fmt/clippy clean, demo
+exit 0, Graphify query used to map security-critical paths. Then 20
+adversarial integration tests were written first (`tests/hardening.rs`);
+15 failed against 0.1.0, reproducing the bugs below. All now pass, plus
+3 new unit tests (42 total: 14 unit + 8 CLI + 20 hardening).
+
+### Bugs found and fixed
+
+| # | Severity | Scenario | Fix |
+| --- | --- | --- | --- |
+| 1 | Critical | Edit lockfile digest to match changed skill, file list stale → verify passed | Digest recomputed from pinned file list on read; verify compares file lists + metadata, not digest alone |
+| 2 | High | Symlinked skill directory / skill root followed outside project | Refuse symlinks at root, skill, and file level |
+| 3 | High | `lock` over corrupt lockfile silently dropped recorded revocations | Refuse unless explicit `--force` |
+| 4 | High | Skill name/description/evidence could inject terminal escapes | Control characters sanitised in all human output |
+| 5 | High | Frontmatter `name:` impersonated another skill; unterminated frontmatter scanned body | Identity = directory name; closing fence required; first key wins; value caps |
+| 6 | Medium | Whole-file hashing: huge file = OOM; audited text re-read separately (TOCTOU) | Streaming hash, text captured in same pass, change-during-hash detected |
+| 7 | Medium | Lockfile/signature writes non-atomic; crash = truncated trust file | Temp + fsync + rename (+ dir fsync on Unix) |
+| 8 | Medium | keygen used `/dev/urandom` (broken on Windows), key briefly world-readable, pub overwrite unchecked, orphan key on pub failure | `getrandom` OS CSPRNG (already transitive via ed25519-dalek; pinned direct), 0600 at creation, both files checked, cleanup on failure |
+| 9 | Medium | Panics: multibyte hex key file, crafted short/multibyte digest slicing | Byte-based hex decode, char-safe prefix |
+| 10 | Medium | FIFO/device in skill silently ignored (unpinnable content); unreadable entries silently skipped | Refuse special files; propagate read errors |
+| 11 | Medium | Lockfile: unknown fields, duplicates, `../` sources, malformed hashes, huge files accepted | `deny_unknown_fields` + structural validation + 64 MiB cap |
+| 12 | Medium | `revoke` ambiguous name/prefix picked first; partial unknown digest recorded but unmatchable | Ambiguity errors; unknown revocation needs full 64-hex digest |
+| 13 | Medium | `update --yes` could re-pin an empty set (wrong `--root` wipes trust) | Refuse empty re-pin |
+| 14 | Low | `generated_at` made lockfile bytes non-deterministic | No longer written; 0.1.0 lockfiles still read |
+| 15 | Low | CLI: `--flag=value` unsupported, extra args/flags silently ignored, `--fail-on bogus` always failed audit, `--json` ignored by half the commands and errors, default paths ignored `--root`, broken pipe panicked | Parser + validation + uniform JSON envelope + root-relative defaults + quiet EPIPE |
+| 16 | Low | Case-colliding file paths, non-UTF8 names (lossy collisions), unbounded nesting/file count/text scan | Refused/capped with clear errors; scan truncation downgrades risk floor to medium |
+| 17 | Low | `.git/` inside a skill churned verify; CI audit threshold failed on own repo (graphify grades high) | `.git` ignored; CI audits `--fail-on critical`, matrix Linux/macOS/Windows with fmt/clippy/test |
+| 18 | Low | Permission inference gaps: pipe-to-python, metadata endpoints, kube/docker/gh credentials, `Remove-Item -Recurse`, localhost, mixed-case env | Token/pattern expansion + unit tests |
+
+### Scenario evidence (commands actually run)
+
+- 300 randomly mutated/truncated lockfiles: all exit 2, zero panics.
+- 300 MB file in a skill: lock in 0.38 s, peak RSS 11 MB (streaming).
+- 500 skills: lock 97 ms, verify 107 ms, audit 81 ms.
+- 8 concurrent `lock` runs: no corruption, no temp litter, verify passes.
+- Read-only directory and unreadable SKILL.md as user `nobody`: clean
+  exit 2 with named path (root bypasses modes, so tested unprivileged).
+- Broken pipe (`audit --json | head`, `--help | head`): exit 0, no panic.
+- CRLF conversion of SKILL.md: verify fails as `changed` — exact-bytes
+  pinning is deliberate and now documented in README.
+- Wrong public key: verify/check-signature exit 1; key file mode 0600.
+- Dogfood: relocked own 6 skills (graphify high, five local low), verify
+  OK, audit `--fail-on critical` exit 0, demo exit 0.
+- `cargo clippy --all-targets -- -D warnings` clean; pedantic pass reviewed
+  (remaining pedantic notes are style/docs, e.g. missing `# Errors`).
+- `cargo audit` not installed in this environment; dependency set is five
+  pinned crates in Cargo.lock. Run it in CI before public release.
+
+### Release packaging
+
+Version 0.2.0. LICENSE (Apache-2.0, matching Cargo.toml/README declaration;
+full text added), CHANGELOG.md, CONTRIBUTING.md, SECURITY.md, issue/PR
+templates, CI matrix. Tarball + binary + SHA256SUMS in
+`~/workspace/your_files/skilllock/`; clean-room extract/build/test and
+README quickstart verified verbatim (recorded in the release report).
+
+OpenCode retry during hardening: one timeboxed (150 s) independent-review
+prompt to DeepSeek V4.1 Flash Free again produced no output (timeout 124).
+All hardening work is coordinator-written and coordinator-verified.
+
+## Step 5 — Deep verification to 0.3.0 (coordinator + 2 workstreams)
+
+Mandate: real code run/test/review/fix under hostile, chaotic,
+property-based, fuzzed, mutated, cross-platform conditions; scale and
+public-release readiness. OpenCode was retried genuinely (below) and
+again never responded; all fixes are coordinator-written and verified.
+
+### OpenCode evidence (workstream A)
+Already npm-latest (2.6.6). Catalogue fetch works (~7s, 10 free models).
+Three fresh attempts, three zero-retention models, ~11 min, zero tokens:
+DeepSeek `run --standalone --print-logs` 240s exit 124 empty stdout;
+MiMo `run --format json` 240s exit 124; Hy4 interactive PTY `mini` 180s,
+session created, prompt submitted, "wait…" until killed, exported
+session shows 0 tokens. Diagnosis: stall is at the inference request,
+upstream of the CLI (consistent with egress-proxy blocking or free tier
+requiring auth surfaced as a hang). Total across sessions: 8 attempts,
+~35 min, identical signature. No project code was sent.
+Workstream A's independent code review (verified in code) produced
+findings 1–10 integrated below: signature downgrade, executable bit,
+audit truncation floor, lock-writes-unreadable-lockfile, path-alias
+canonicalisation, FIFO trust files, stale-sig JSON, Windows-invalid
+names, duplicate flags, revoke cross-ambiguity, sign re-read race,
+tools-only risk grade.
+
+### Static/supply-chain evidence (workstream B, then re-run after fixes)
+- clippy -D warnings clean; pedantic+nursery 60 unique, 0 real bugs;
+  restriction lints: 0 unwrap/expect/panic in production code.
+- cargo-audit 0.23.0 found RUSTSEC-2026-0620 (curve25519-dalek 4.1.3
+  AVX-512, nightly-only path). Fixed by ed25519-dalek 3.0.0 + sha2 0.11.3
+  + getrandom 0.4.4; audit re-run clean (72 crates incl. dev).
+- cargo-deny 0.22.3: advisories/licenses/bans/sources ok with committed
+  deny.toml (permissive allowlist; duplicate syn warning, proc-macro only).
+- cargo-machete: no unused deps. cargo-outdated: no compat updates left.
+- semgrep-core 1.190.0 p/rust + p/security-audit: 0 real findings.
+- syft 1.58.0 SBOM cross-check; shipped SBOM generated by
+  packaging/make-sbom.py (31 normal packages, SPDX JSON).
+- Unsafe: own code zero, now `#![forbid(unsafe_code)]` in lib+main.
+  cargo-geiger skipped (no prebuilt; substitute grep audit recorded).
+- Reproducible build: two clean release builds byte-identical
+  (sha256 8587bfd9… pre-final-source), stripped 1.08 MB. CI actions
+  SHA-pinned. Release workflow adds path remapping guidance via strip.
+
+### Hostile/chaos/fuzz/property/mutation evidence (coordinator)
+- Hostile harnesses vs real binary: 36 scenarios, 19+8 reproduced bugs
+  first (non-UTF8 argv panic rc101, --json=banana, intermediate symlink
+  escape, sign/keygen aliasing destruction, keygen symlink write-through
+  overwriting a victim file, predictable atomic-temp symlink attack
+  overwriting a victim file, newline/backslash/CON filenames, bidi
+  spoofing, name/source mismatch, update blessing revoked, host-detection
+  gaps, permission false negatives, YAML folded description). All fixed
+  with regression tests in tests/deep.rs (25 tests).
+- Fuzz: deterministic mutation harness 60k lockfile-parser + 40k
+  frontmatter/infer + 20k unhex + 400 binary runs in-suite, plus 2000
+  mutated-lockfile binary runs across 6 commands: 0 panics, 0 bad exit
+  codes, --json always valid. cargo-fuzz/libFuzzer + Miri/ASan need
+  nightly; substituted with the above + forbid(unsafe_code) + audit.
+- Property (proptest): risk monotonicity, parser caps, diff identity/
+  change, revoked-always-flagged, digest-corruption rejection, digest
+  determinism (512 cases each), binary lock/tamper/update/revoke
+  roundtrip on generated skills (48 cases).
+- Mutation (cargo-mutants 27.1.0, core files permissions/lockfile/hash/
+  frontmatter, 279 mutants, 4 shards): 163 caught, 99 missed, 8 unviable,
+  9 timeout (loop-progress mutants). Missed clusters (valid_rel_path,
+  caps, env/evidence/host boundaries, infer branches, risk_rank) got
+  targeted unit tests; worst-shard re-run improved 31->21 missed,
+  34->39 caught in 60 recorded outcomes (final 10 outcomes lost to a
+  runtime restart; not re-claimed).
+- Coverage (cargo-llvm-cov 0.9.4): 81.78% -> 87.44% lines, 85.70% regions.
+- Chaos/scale 19/19: 100/1k/10k skills lock 0.02/0.06/0.56s, verify
+  0.02/0.06/0.60s (linear); 2000-file skill ok; 10001-file cap clear
+  error; 1 GiB sparse file lock 1.2s at 25 MB RSS; kill -9 mid-lock
+  leaves old lockfile byte-identical, recovery ok; disk-full (RLIMIT)
+  clean exit 2 no partial lockfile; locales C/tr_TR/ja_JP + timezones;
+  umask 077 key still 0600; concurrent verify/update consistent;
+  filename torture (dash/space/quote/emoji/RTL) ok; depth cap error.
+- Oracles: file hashes match sha256sum; signature verifies under
+  OpenSSL pkeyutl and fails after tamper; every command --json shape
+  validated; dogfood lockfile validates against published JSON Schema.
+- Cross-target cargo check: x86_64-pc-windows-gnu, aarch64-apple-darwin,
+  x86_64-unknown-linux-musl, aarch64-unknown-linux-gnu all pass.
+  Real macOS/Windows execution still requires CI (matrix written).
+- Graphify: query targeted untrusted-input paths; graph refreshed after
+  changes (252 nodes at query time).
+
+### Final state
+86 tests pass (22 unit + 8 CLI + 20 hardening + 25 deep + 4 fuzz +
+7 property), fmt/clippy clean, demo exit 0, dogfood lock/verify/audit
+--fail-on critical pass (graphify high, five local skills low; a scoped
+find-delete false positive was fixed so graphify is high, not critical).
+
+## Step 6 — README as product advertisement (docs only, stays 0.3.0)
+
+Researched 26 high-starred GitHub READMEs in three batches (Rust CLIs:
+ripgrep/fd/bat/eza/starship/zoxide/uv/ruff/biome; platforms:
+deno/bun/supabase/prisma/tailwind/next.js/vercel-ai/opencode; security:
+cosign/in-toto/slsa/trivy/gitleaks/trufflehog/osv-scanner/mcp-servers/
+superpowers), snapshot 2026-12-21; synthesis and per-repo moves in
+docs/readme-research.md. README rewritten plain-language-first: vault
+banner + five-verbs diagram (docs/assets/*.svg, in-repo, alt text),
+honest badges only, status honesty box, 30-second problem story, real
+captured transcripts (audit/lock/verify/tamper-refusal/revoke),
+problems table, risk-grade examples verified by running audit,
+comparison table, evidence table traced to Step 5 numbers, limitations
+before FAQ. Docs truth test: every command shown executed verbatim in a
+clean temp project (audit/lock/verify/keygen/sign/check-signature/list/
+doctor/completions/update/revoke/CI combo) plus `cargo install --path .`
+(temp CARGO_HOME) and `cargo build --release`; transcripts match real
+output (audit evidence trimmed). Link/anchor check: all internal links
+resolve; fences/tables/YAML snippet validated. Full suite re-run: 86
+tests pass, fmt/clippy clean, demo exit 0, dogfood verify OK (README is
+not a pinned skill, lockfile unchanged). Version stays 0.3.0: docs-only
+refresh, no behaviour change; tarball repackaged and checksums updated.
+
+## Step 7 — GitHub launch package (preparation only, nothing published)
+
+Launch kit in docs/launch/: LAUNCH_CHECKLIST.md (sequence tagged
+[YOU]/[MUSE]/[EITHER], security settings, first-CI proof, tag/release,
+crates.io, Homebrew, rollback), REPO_METADATA.md (name, 3 descriptions,
+20 topics, social preview guidance), social-preview.png (1280x640 vault
+brand, Pillow-generated by make-social-preview.py, visually checked),
+RELEASE_NOTES_v0.3.0.md (real transcripts), ANNOUNCEMENTS.md (Show HN,
+X, LinkedIn, Reddit with removal-risk warnings, Product Hunt,
+dev.to/Hashnode; hand-rewrite warnings where venue rules ban LLM copy),
+LAUNCH_SUMMARY.md (5 user decisions, risks). Name-space check
+2026-12-22: no `skilllock` crate found on crates.io, but near-identical
+projects exist (skill-lock, skil-lock, skills-lock, ContextLock) —
+differentiation must lead announcements.
+
+Packaging fixes: Cargo.toml gained `readme` + `exclude` (graphify-out,
+.opencode, .github, launch docs, BUILD_LOG, dogfood lock) — crate went
+63 files/177KiB to 37 files/70.5KiB; keywords updated. install.sh now
+refuses the OWNER placeholder and accepts SKILLLOCK_BASE_URL override;
+exercised locally: placeholder refused, checksum-verified install OK,
+checksum mismatch refused. `cargo publish --dry-run` passes (only the
+expected missing repository/homepage warning, filled at publish time).
+Verification this pass: 86 tests, fmt/clippy clean, demo exit 0,
+dogfood verify/audit exit 0, workflow YAML parses, internal
+links/anchors/images resolve, history secret-scan clean, clean-room
+tarball extract + 86 tests + fresh-user quickstart (audit/lock/verify/
+tamper-refusal) with shipped binary. Version stays 0.3.0; tarball
+repackaged from the launch-kit commit, checksums updated. No push, no
+remotes, nothing published.

@@ -1,0 +1,40 @@
+[package]
+name = "skilllock"
+version = "0.3.0"
+edition = "2021"
+description = "Signed lockfile for AI agent skills: pin, verify, audit, revoke"
+license = "Apache-2.0"
+rust-version = "1.74"
+readme = "README.md"
+repository = "https://github.com/Varun-ai07/SkillLock"
+homepage = "https://github.com/Varun-ai07/SkillLock"
+keywords = ["ai-agents", "agent-skills", "lockfile", "security", "supply-chain"]
+categories = ["command-line-utilities", "development-tools", "cryptography"]
+# Keep the published crate lean: no knowledge graph, agent skills, CI or
+# launch material.
+exclude = [
+    "graphify-out/**",
+    ".opencode/**",
+    ".github/**",
+    "docs/launch/**",
+    "docs/readme-research.md",
+    "BUILD_LOG.md",
+    "skilllock.lock",
+]
+
+[dependencies]
+sha2 = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ed25519-dalek = "3"
+# OS CSPRNG on all platforms (keygen); already a transitive dep via ed25519-dalek.
+getrandom = "0.4"
+
+[profile.release]
+opt-level = 3
+strip = true
+
+[dev-dependencies]
+# Property-based testing only; never shipped in the binary.
+proptest = "1"
+serde_json = "1"

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="240" viewBox="0 0 1280 240" role="img" aria-label="How SkillLock works: pin, hash, permissions, block, revoke">
+  <rect width="1280" height="240" fill="#0b1411"/>
+  <g font-family="ui-monospace, Menlo, Consolas, monospace">
+    <text x="40" y="42" font-size="13" letter-spacing="3" fill="#8fa398">HOW IT WORKS &#8212; FIVE VERBS</text>
+  </g>
+  <g>
+    <!-- step template x = 40, 292, 544, 796, 1048 ; w=192 -->
+    <g>
+      <rect x="40" y="70" width="192" height="118" fill="none" stroke="#b08d4f"/>
+      <text x="58" y="102" font-family="Georgia, serif" font-size="26" fill="#ece4d0">1. Pin</text>
+      <text x="58" y="130" font-family="ui-monospace, monospace" font-size="13" fill="#cfe0d6">Find every skill</text>
+      <text x="58" y="150" font-family="ui-monospace, monospace" font-size="13" fill="#cfe0d6">your agent loads.</text>
+      <text x="58" y="174" font-family="ui-monospace, monospace" font-size="11" fill="#8fa398">skilllock lock</text>
+    </g>
+    <path d="M240 129 h44 m-10 -7 l10 7 l-10 7" fill="none" stroke="#c9a86a" stroke-width="1.5"/>
+    <g>
+      <rect x="292" y="70" width="192" height="118" fill="none" stroke="#b08d4f"/>
+      <text x="310" y="102" font-family="Georgia, serif" font-size="26" fill="#ece4d0">2. Hash</text>
+      <text x="310" y="130" font-family="ui-monospace, monospace" font-size="13" fill="#cfe0d6">Fingerprint every</text>
+      <text x="310" y="150" font-family="ui-monospace, monospace" font-size="13" fill="#cfe0d6">file with SHA-256.</text>
+      <text x="310" y="174" font-family="ui-monospace, monospace" font-size="11" fill="#8fa398">skilllock.lock</text>
+    </g>
+    <path d="M492 129 h44 m-10 -7 l10 7 l-10 7" fill="none" stroke="#c9a86a" stroke-width="1.5"/>
+    <g>
+      <rect x="544" y="70" width="192" height="118" fill="none" stroke="#b08d4f"/>
+      <text x="562" y="102" font-family="Georgia, serif" font-size="26" fill="#ece4d0">3. Permissions</text>
+      <text x="562" y="130" font-family="ui-monospace, monospace" font-size="13" fill="#cfe0d6">See what each skill</text>
+      <text x="562" y="150" font-family="ui-monospace, monospace" font-size="13" fill="#cfe0d6">asks to do, graded.</text>
+      <text x="562" y="174" font-family="ui-monospace, monospace" font-size="11" fill="#8fa398">skilllock audit</text>
+    </g>
+    <path d="M744 129 h44 m-10 -7 l10 7 l-10 7" fill="none" stroke="#c9a86a" stroke-width="1.5"/>
+    <g>
+      <rect x="796" y="70" width="192" height="118" fill="none" stroke="#c33d21"/>
+      <text x="814" y="102" font-family="Georgia, serif" font-size="26" fill="#ece4d0">4. Block</text>
+      <text x="814" y="130" font-family="ui-monospace, monospace" font-size="13" fill="#cfe0d6">Any silent change</text>
+      <text x="814" y="150" font-family="ui-monospace, monospace" font-size="13" fill="#cfe0d6">fails verification.</text>
+      <text x="814" y="174" font-family="ui-monospace, monospace" font-size="11" fill="#c33d21">skilllock verify</text>
+    </g>
+    <path d="M996 129 h44 m-10 -7 l10 7 l-10 7" fill="none" stroke="#c9a86a" stroke-width="1.5"/>
+    <g>
+      <rect x="1048" y="70" width="192" height="118" fill="none" stroke="#b08d4f"/>
+      <text x="1066" y="102" font-family="Georgia, serif" font-size="26" fill="#ece4d0">5. Revoke</text>
+      <text x="1066" y="130" font-family="ui-monospace, monospace" font-size="13" fill="#cfe0d6">Kill a poisoned skill</text>
+      <text x="1066" y="150" font-family="ui-monospace, monospace" font-size="13" fill="#cfe0d6">everywhere at once.</text>
+      <text x="1066" y="174" font-family="ui-monospace, monospace" font-size="11" fill="#8fa398">skilllock revoke</text>
+    </g>
+  </g>
+  <text x="1240" y="222" font-family="ui-monospace, monospace" font-size="11" fill="#5f7268" text-anchor="end">FIG. 02 &#8212; FROM INSTALL TO REFUSAL</text>
+</svg>

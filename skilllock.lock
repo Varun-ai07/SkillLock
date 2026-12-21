@@ -1,0 +1,217 @@
+{
+  "version": 1,
+  "skills": [
+    {
+      "name": "graphify",
+      "source": ".opencode/skills/graphify",
+      "description": "Use for any question about a codebase, its architecture, file relationships, or project content — especially when graphify-out/ exists, where the existing graph should answer the question before any raw file search. Turns any input (code, docs, papers, images, videos) into a persistent knowledge graph with god nodes, community detection, and query/path/explain tools.",
+      "digest": "66accf5c1c6ce24c8ba63bdbc139d1cbaeee5dbc2803501f49e3aefe0168c737",
+      "files": [
+        {
+          "path": ".graphify_version",
+          "sha256": "08c749ed09a29e82d32f56d51f63d91f943d745d0ece67ac30fc181cde328eee",
+          "size": 7
+        },
+        {
+          "path": "SKILL.md",
+          "sha256": "ed8449f784a5f5eb2458a91a5063a95664df40d37390578f2d6ec008e999ef5a",
+          "size": 51700
+        },
+        {
+          "path": "references/add-watch.md",
+          "sha256": "1e77351815547334c7e030f018dba513b303d397bf73d11fac47df03ace3b3f4",
+          "size": 2704
+        },
+        {
+          "path": "references/exports.md",
+          "sha256": "13ecd58be3826dc0172222579cf66ae64c5c1b780c468d40f4f7ca3e2b0f35b4",
+          "size": 4789
+        },
+        {
+          "path": "references/extraction-spec.md",
+          "sha256": "c21c9fbffec8a65f3fc8ad93c34ec698633846c3ba3a0e3543c71b1a32a6cad5",
+          "size": 9705
+        },
+        {
+          "path": "references/github-and-merge.md",
+          "sha256": "e5ebd90c7686f50363ff7a535556bc2f596d4c47ec1e6c8b95e11e36a0dfea2b",
+          "size": 2177
+        },
+        {
+          "path": "references/hooks.md",
+          "sha256": "c3141e7124be8d1f0e96ff3895220a1b6318a644c4c6a60120e4aa6b1cd92d4a",
+          "size": 2109
+        },
+        {
+          "path": "references/query.md",
+          "sha256": "314e98daa21478e697643ec5b7cef5a35d04c4eb410037b37e22ac457610a147",
+          "size": 14775
+        },
+        {
+          "path": "references/transcribe.md",
+          "sha256": "676a1e39aa6d43cdfcc416ec56616e36f7bad74066a82bd33a9485515b9a865c",
+          "size": 3173
+        },
+        {
+          "path": "references/update.md",
+          "sha256": "66a13120e96344c0c5c39c54d899b94244c1f50dad6b093af3d633f0a44a3654",
+          "size": 12335
+        }
+      ],
+      "permissions": {
+        "risk": "high",
+        "reasons": [
+          "can run shell commands and reach the network",
+          "reads secret environment variables and can reach the network",
+          "references sensitive filesystem paths"
+        ],
+        "shell": [
+          "os.environ — prompt = os.environ.get('GRAPHIFY_WHISPER_PROMPT', 'Use proper punctuation and paragraph breaks.')",
+          "pip install — \"$PYTHON\" -m pip install graphifyy -q 2>/dev/null \\",
+          "pip install — # 2. Read shebang from graphify binary (pipx and direct pip installs)",
+          "pip install — - YouTube / any video URL → audio downloaded via yt-dlp, transcribed to `.txt` on next run (requires `pip inst…",
+          "pip install — > Tip: set `GEMINI_API_KEY` or `GOOGLE_API_KEY` to use Gemini for semantic extraction (`pip install 'graphifyy…",
+          "pip install — || \"$PYTHON\" -m pip install graphifyy -q --break-system-packages 2>&1 | tail -3",
+          "pipx — # 2. Read shebang from graphify binary (pipx and direct pip installs)",
+          "powershell — # on PowerShell hosts without console-encoding drift (#2528).",
+          "python -c — _UV_PY=$(uv tool run --from graphifyy python -c \"import sys; print(sys.executable)\" 2>/dev/null)"
+        ],
+        "network": [
+          "app.graphify.com",
+          "docs.graphify.com",
+          "github.com"
+        ],
+        "filesystem": [
+          "delete the — # as the freshly merged nodes and would DELETE the re-extracted content (#1178 is moot",
+          "overwrite — If `code_only` is True: print `[graphify update] Code-only changes detected - skipping semantic extraction (no…",
+          "write to — Then write the JSON to disk using the Write tool at this exact absolute path (no relative paths — Write resolv…",
+          "write to — Wait for all agents to return. Parse each response as JSON. Accumulate nodes/edges/hyperedges across all resul…"
+        ],
+        "env": [
+          "ANTHROPIC_API_KEY",
+          "GEMINI_API_KEY",
+          "GOOGLE_API_KEY",
+          "GRAPHIFY_BIN",
+          "OPENAI_API_KEY",
+          "PYTHON",
+          "_SHEBANG",
+          "_UV_PY"
+        ],
+        "tools": [
+          "mcp"
+        ]
+      }
+    },
+    {
+      "name": "ponytail-yagni",
+      "source": ".opencode/skills/ponytail-yagni",
+      "description": "Use before adding any feature, abstraction, dependency, or configuration to SkillLock. Least code, stdlib first, delete before adding.",
+      "digest": "1ceb450ac556036061a7cec3814b8081b47704a74b820fdbecdc848f25fd9167",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "193bd33004ec24001e7f8ed03cbb577ad7f06854ddd9d380daafcae817414dc3",
+          "size": 809
+        }
+      ],
+      "permissions": {
+        "risk": "low",
+        "reasons": [],
+        "shell": [],
+        "network": [],
+        "filesystem": [],
+        "env": [],
+        "tools": []
+      }
+    },
+    {
+      "name": "release-checklist",
+      "source": ".opencode/skills/release-checklist",
+      "description": "Use before committing a step, packaging SkillLock, or claiming any milestone done. Verification and honesty gate.",
+      "digest": "c2fa81e2e2bdf2a931fa62c6c1e8845d87e964bc6db607e2de40e9322efa2184",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "9d9e540ca03dae6e03fe15dc1eaf2236f250dce108cc2b2ba75176a77803c9c2",
+          "size": 849
+        }
+      ],
+      "permissions": {
+        "risk": "low",
+        "reasons": [],
+        "shell": [],
+        "network": [],
+        "filesystem": [],
+        "env": [],
+        "tools": []
+      }
+    },
+    {
+      "name": "rust-quality",
+      "source": ".opencode/skills/rust-quality",
+      "description": "Use when writing or reviewing Rust in SkillLock — modules, error handling, CLI parsing, hashing, serde lockfile code.",
+      "digest": "ce2f2c1738013d21ca6886c4370c8c8a7e603b231e72e5b8966639c2eed70c86",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "f377e634eb5502ffedcc6210e55b11464a40770ea290d117cc95cf96e4f89c00",
+          "size": 846
+        }
+      ],
+      "permissions": {
+        "risk": "low",
+        "reasons": [],
+        "shell": [],
+        "network": [],
+        "filesystem": [],
+        "env": [],
+        "tools": []
+      }
+    },
+    {
+      "name": "security-review",
+      "source": ".opencode/skills/security-review",
+      "description": "Use when touching skill discovery, permission inference, lockfile parsing, signing, revocation, or any code that reads untrusted skill content. Supply-chain and injection review.",
+      "digest": "c869ddf6bd3a353cab539cee3a27408b200b9ea49d0543511863d9cbf9506e69",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "ba4e02aebf23ae7946c4293cc071c0e47e9e4867af41cd4603f25743a287a3ad",
+          "size": 1245
+        }
+      ],
+      "permissions": {
+        "risk": "low",
+        "reasons": [],
+        "shell": [],
+        "network": [],
+        "filesystem": [],
+        "env": [],
+        "tools": []
+      }
+    },
+    {
+      "name": "tdd-debugging",
+      "source": ".opencode/skills/tdd-debugging",
+      "description": "Use when implementing or fixing SkillLock core logic (hashing, discovery, lockfile, verify, permissions, revocation, signing), or when a test or demo run fails. Test-first, reproduce before fixing.",
+      "digest": "6ebde35e9117c2a733eaace3b22f36a03a8aa20088e76c95f18bfd5028eda384",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "0bca07611c3b2156fd4999e82a305f03b3a86ff9abb567253218c8633f1b04d0",
+          "size": 908
+        }
+      ],
+      "permissions": {
+        "risk": "low",
+        "reasons": [],
+        "shell": [],
+        "network": [],
+        "filesystem": [],
+        "env": [],
+        "tools": []
+      }
+    }
+  ],
+  "revocations": []
+}
