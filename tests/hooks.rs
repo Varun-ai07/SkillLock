@@ -357,6 +357,28 @@ fn integrate_codex_and_opencode() {
     let plugin = fs::read_to_string(fx.proj.join(".opencode/plugins/skilllock.ts")).unwrap();
     assert!(plugin.contains("tool.execute.before"));
     assert!(plugin.contains("throw new Error"));
+    // Regression (real OpenCode sandbox): plugin must not leave the
+    // child's stdin pipe open or `skilllock hook` hangs to timeout
+    // and blocks clean skills.
+    assert!(
+        plugin.contains("stdio: [\"ignore\""),
+        "plugin ignores child stdin"
+    );
+    // --bin-path replaces only the binary, not the plugin id.
+    let out = run(
+        &fx,
+        &[
+            "integrate",
+            "opencode",
+            "--force",
+            "--bin-path",
+            "/opt/sl/skilllock",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let plugin = fs::read_to_string(fx.proj.join(".opencode/plugins/skilllock.ts")).unwrap();
+    assert!(plugin.contains("\"/opt/sl/skilllock\""));
+    assert!(plugin.contains("id: \"skilllock\""), "plugin id unchanged");
     // Modified plugin: refuse without --force, overwrite with it.
     fs::write(fx.proj.join(".opencode/plugins/skilllock.ts"), "// mine\n").unwrap();
     assert_eq!(run(&fx, &["integrate", "opencode"]).status.code(), Some(2));

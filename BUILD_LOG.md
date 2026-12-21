@@ -402,3 +402,26 @@ detected in both project and ~/.codex/config.toml (section-aware).
 
 Gate: fmt clean, clippy host + windows-gnu clean, 100 tests pass
 (3 new), release build, dogfood verify/audit exit 0.
+
+## Step 12 — Real OpenCode sandbox test (2026-12-22)
+
+Fresh sandbox ~/workspace/skilllock-opencode-test, OpenCode v2.6.6
+(@opencode/cli pinned, sandbox-local npm prefix). Real `opencode run`
+loaded the generated plugin (log: loading plugin .../skilllock.ts, no
+plugin error) but free models now return "Free usage limit reached"
+in ~5.6s (DeepSeek + Hy4) — no model turn, so no live skill-tool call.
+
+Direct plugin proof (bun, V1+V2 interfaces) found a REAL BUG: the
+generated plugin used execFile without closing stdin; `skilllock hook`
+reads stdin, so the gate hung to the 30s timeout and blocked even
+clean skills with a generic reason. execFile input:""/"{}" did not
+close stdin under Bun/Node here. Fixed: spawn with
+stdio:["ignore","pipe","pipe"] + SIGKILL timer. Also --bin-path
+replacen(1) so plugin id stays "skilllock". Regression assertions in
+tests/hooks.rs.
+
+After fix, matrix in ~55ms total: clean ALLOWED (V1+V2), tampered
+BLOCKED with [changed] reason, missing lockfile BLOCKED fail-closed,
+restored ALLOWED. Fixed plugin re-loaded in real OpenCode cleanly.
+
+Gate: fmt/clippy clean, 100 tests pass, release build, dogfood OK.
