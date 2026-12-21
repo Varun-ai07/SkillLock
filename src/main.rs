@@ -57,6 +57,8 @@ FLAGS
                     lockfile defaults to ~/.skilllock/skilllock.lock
   --dry-run         integrate: show changes, write nothing
   --project-only    hook: skip user-global skill verification
+  --bin-path FILE   integrate: absolute skilllock path written into
+                    hook commands (default: skilllock, via PATH)
   -h, --help        This help
   -V, --version     Version
 
@@ -140,6 +142,7 @@ fn parse(args: &[String]) -> Result<(String, Opts), String> {
             "--global" => bool_flag!("--global", opts.global),
             "--dry-run" => bool_flag!("--dry-run", opts.dry_run),
             "--project-only" => bool_flag!("--project-only", opts.project_only),
+            "--bin-path" => opts.bin_path = Some(PathBuf::from(take_value("--bin-path", &mut i)?)),
             "-h" | "--help" => {
                 if inline_value.is_some() {
                     return Err("flag --help does not take a value".into());
@@ -229,7 +232,7 @@ fn validate(command: &str, opts: &Opts) -> Result<(), String> {
             "--global",
             "--project-only",
         ],
-        "integrate" => &["--root", "--json", "--dry-run", "--force"],
+        "integrate" => &["--root", "--json", "--dry-run", "--force", "--bin-path"],
         "keygen" => &["--root", "--json", "--key", "--pub", "--force"],
         "sign" => &["--root", "--lock", "--json", "--key", "--pub", "--sig"],
         "check-signature" => &["--root", "--lock", "--json", "--pub", "--sig"],

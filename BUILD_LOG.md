@@ -382,3 +382,23 @@ inference; hash-only fast path (inference only when --fail-on) →
 
 Gate: fmt clean, clippy host + windows-gnu clean, 97 tests pass
 (11 new tests/hooks.rs), release build, dogfood verify/audit, demo 0.
+
+## Step 11 — Codex integration hardening (2026-12-22)
+
+Real-Codex test round 2 was blocked before execution: the sandbox
+(~/workspace/skilllock-codex-test) content failed an execution-risk
+check, so Codex was not run inside it pending explicit user approval.
+Hook firing/payload capture against live Codex remains unproven;
+Codex 0.164.0-alpha.9 is also not logged in.
+
+Fixes regardless: (1) `onFailure` removed from Codex hooks.json
+template — Claude-only field, unknown-field rejection would silently
+disable the gate; Claude settings keep it. Regression test asserts
+both. (2) PATH fail-open: integrate warns when `skilllock` is not on
+PATH and supports `--bin-path` to pin an absolute (shell-quoted) path
+into Claude/Codex hook commands and the OpenCode plugin; warns if the
+given path does not exist. (3) Codex `[features] hooks = false` now
+detected in both project and ~/.codex/config.toml (section-aware).
+
+Gate: fmt clean, clippy host + windows-gnu clean, 100 tests pass
+(3 new), release build, dogfood verify/audit exit 0.

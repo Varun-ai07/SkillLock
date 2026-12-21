@@ -44,6 +44,8 @@ pub struct Opts {
     pub dry_run: bool,
     /// hook: do not also verify user-global skills.
     pub project_only: bool,
+    /// integrate: absolute skilllock binary path for hook commands.
+    pub bin_path: Option<PathBuf>,
     pub args: Vec<String>,
     /// Flags explicitly present, for per-command validation.
     pub seen: BTreeSet<String>,
@@ -65,6 +67,7 @@ impl Default for Opts {
             global: false,
             dry_run: false,
             project_only: false,
+            bin_path: None,
             args: Vec::new(),
             seen: BTreeSet::new(),
         }
@@ -1141,6 +1144,7 @@ const FLAGS: &[&str] = &[
     "--global",
     "--dry-run",
     "--project-only",
+    "--bin-path",
     "--help",
     "--version",
 ];

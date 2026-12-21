@@ -375,3 +375,80 @@ fn integrate_unknown_harness_and_hook_unknown_harness_error() {
     let out = run_in(&fx, &fx.proj, &["hook", "cursor"], Some("{}"));
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[test]
+fn integrate_codex_has_no_on_failure_claude_does() {
+    // onFailure is Claude-only; Codex schema does not define it.
+    let fx = fixture();
+    assert_eq!(run(&fx, &["integrate", "codex"]).status.code(), Some(0));
+    let text = fs::read_to_string(fx.proj.join(".codex/hooks.json")).unwrap();
+    assert!(!text.contains("onFailure"), "codex hooks: {text}");
+    assert_eq!(
+        run(&fx, &["integrate", "claude-code"]).status.code(),
+        Some(0)
+    );
+    let text = fs::read_to_string(fx.proj.join(".claude/settings.json")).unwrap();
+    assert!(text.contains("\"onFailure\": \"block\""), "claude: {text}");
+}
+
+#[test]
+fn integrate_bin_path_and_path_warning() {
+    let fx = fixture();
+    // Absolute bin path is written into hook commands.
+    let bin = fx.proj.join("my bin/skilllock");
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    fs::write(&bin, "fake").unwrap();
+    let out = run(
+        &fx,
+        &[
+            "integrate",
+            "codex",
+            "--bin-path",
+            &bin.display().to_string(),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    let text = fs::read_to_string(fx.proj.join(".codex/hooks.json")).unwrap();
+    assert!(text.contains("hook codex"), "{text}");
+    assert!(text.contains("my bin"), "bin path embedded: {text}");
+    // Missing bin path warns.
+    let fx = fixture();
+    let out = run(
+        &fx,
+        &["integrate", "codex", "--bin-path", "/nonexistent/skilllock"],
+    );
+    assert!(stdout(&out).contains("WARNING"), "{}", stdout(&out));
+    // Without --bin-path and skilllock off PATH (test env PATH has no
+    // skilllock), integrate warns instead of silently failing open.
+    let fx = fixture();
+    let out = run_in(&fx, &fx.proj, &["integrate", "codex"], None);
+    let s = stdout(&out);
+    if !s.contains("WARNING: `skilllock` was not found on PATH") {
+        // Developer machine may genuinely have skilllock on PATH.
+        assert!(s.contains("hooks.json") || s.contains("trust"), "{s}");
+    }
+}
+
+#[test]
+fn integrate_codex_warns_on_global_hooks_disabled() {
+    let fx = fixture();
+    fs::create_dir_all(fx.home.join(".codex")).unwrap();
+    fs::write(
+        fx.home.join(".codex/config.toml"),
+        "[features]\nhooks = false\n",
+    )
+    .unwrap();
+    let out = run(&fx, &["integrate", "codex"]);
+    assert!(stdout(&out).contains("WARNING"), "{}", stdout(&out));
+    assert!(stdout(&out).contains("hooks = false"), "{}", stdout(&out));
+    // hooks=false outside [features] is not the feature flag.
+    let fx = fixture();
+    fs::create_dir_all(fx.home.join(".codex")).unwrap();
+    fs::write(fx.home.join(".codex/config.toml"), "hooks = false\n").unwrap();
+    let out = run(&fx, &["integrate", "codex"]);
+    assert!(
+        !stdout(&out).contains("hooks = false; remove"),
+        "{}",
+        stdout(&out)
+    );
+}

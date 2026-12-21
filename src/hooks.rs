@@ -251,14 +251,70 @@ pub fn cmd_hook(opts: &Opts) -> Result<i32, String> {
 // integrate
 // ---------------------------------------------------------------------
 
-fn hook_handler(command: &str) -> serde_json::Value {
-    serde_json::json!({
+/// `onFailure` is a Claude Code-only field (v2.1.295+); Codex's hook
+/// schema does not define it, so the Codex template must not carry it —
+/// an unknown field risks the whole hooks.json being rejected, which
+/// would silently disable the gate.
+fn hook_handler(command: &str, on_failure_block: bool) -> serde_json::Value {
+    let mut handler = serde_json::json!({
         "type": "command",
         "command": command,
         "timeout": 30,
-        "onFailure": "block",
         "statusMessage": "SkillLock: verifying locked skills",
-    })
+    });
+    if on_failure_block {
+        handler["onFailure"] = serde_json::json!("block");
+    }
+    handler
+}
+
+/// Is `skilllock` resolvable on PATH? Hook commands run via the harness
+/// shell; if the binary is not on PATH the hook fails to start and some
+/// harnesses fail open — integrate must warn loudly instead.
+fn skilllock_on_path() -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let names: &[&str] = if cfg!(windows) {
+        &["skilllock.exe", "skilllock"]
+    } else {
+        &["skilllock"]
+    };
+    std::env::split_paths(&path).any(|dir| names.iter().any(|n| dir.join(n).is_file()))
+}
+
+/// Shell-quote a binary path for a hook command string when needed.
+fn quote_bin(path: &Path) -> String {
+    let text = path.display().to_string();
+    if !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+:@%".contains(c))
+    {
+        text
+    } else {
+        format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+}
+
+/// True if a Codex config.toml disables hooks under [features].
+fn codex_hooks_disabled(text: &str) -> bool {
+    let mut in_features = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_features = line == "[features]";
+            continue;
+        }
+        if in_features {
+            if let Some((key, value)) = line.split_once('=') {
+                if key.trim() == "hooks" && value.trim().starts_with("false") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Merge SkillLock matcher groups into a hooks object (the value of the
@@ -268,6 +324,7 @@ fn hook_handler(command: &str) -> serde_json::Value {
 fn merge_hooks(
     root: &mut serde_json::Value,
     events: &[(&str, Option<&str>, &str)],
+    on_failure_block: bool,
 ) -> Result<bool, String> {
     let obj = root
         .as_object_mut()
@@ -302,7 +359,10 @@ fn merge_hooks(
         if let Some(m) = matcher {
             group.insert("matcher".into(), serde_json::json!(m));
         }
-        group.insert("hooks".into(), serde_json::json!([hook_handler(command)]));
+        group.insert(
+            "hooks".into(),
+            serde_json::json!([hook_handler(command, on_failure_block)]),
+        );
         groups.push(serde_json::Value::Object(group));
         changed = true;
     }
@@ -415,6 +475,29 @@ pub fn cmd_integrate(opts: &Opts) -> Result<i32, String> {
     let harness = harness_arg(opts, "integrate")?;
     let root = opts.effective_root();
     let mut lines: Vec<String> = Vec::new();
+    // Hook commands invoke `skilllock` via the harness shell. If it is
+    // not on PATH the hook cannot start and enforcement silently dies,
+    // so warn — or pin an absolute path with --bin-path.
+    let bin = match &opts.bin_path {
+        Some(path) => {
+            if !path.is_file() {
+                lines.push(format!(
+                    "WARNING: --bin-path {} does not exist; hook commands will fail until it does.",
+                    path.display()
+                ));
+            }
+            quote_bin(path)
+        }
+        None => {
+            if !skilllock_on_path() {
+                lines.push(
+                    "WARNING: `skilllock` was not found on PATH. Hook commands call `skilllock` by name; if the harness shell cannot find it, enforcement will not run. Install skilllock on PATH or re-run with --bin-path /absolute/path/to/skilllock."
+                        .into(),
+                );
+            }
+            "skilllock".to_string()
+        }
+    };
     match harness.as_str() {
         "claude-code" => {
             let path = root.join(".claude/settings.json");
@@ -422,15 +505,24 @@ pub fn cmd_integrate(opts: &Opts) -> Result<i32, String> {
             let changed = merge_hooks(
                 &mut config,
                 &[
-                    ("SessionStart", None, "skilllock hook claude-code"),
-                    ("PreToolUse", Some("Skill"), "skilllock hook claude-code"),
-                    ("UserPromptExpansion", None, "skilllock hook claude-code"),
+                    ("SessionStart", None, &format!("{bin} hook claude-code")),
+                    (
+                        "PreToolUse",
+                        Some("Skill"),
+                        &format!("{bin} hook claude-code"),
+                    ),
+                    (
+                        "UserPromptExpansion",
+                        None,
+                        &format!("{bin} hook claude-code"),
+                    ),
                     (
                         "PreSkillShellCommand",
                         Some("Bash|PowerShell"),
-                        "skilllock hook claude-code",
+                        &format!("{bin} hook claude-code"),
                     ),
                 ],
+                true,
             )?;
             if changed || opts.force {
                 lines.push(write_config(&path, &config, opts.dry_run)?);
@@ -451,10 +543,11 @@ pub fn cmd_integrate(opts: &Opts) -> Result<i32, String> {
             let changed = merge_hooks(
                 &mut config,
                 &[
-                    ("SessionStart", None, "skilllock hook codex"),
-                    ("PreToolUse", Some(".*"), "skilllock hook codex"),
-                    ("UserPromptSubmit", None, "skilllock hook codex"),
+                    ("SessionStart", None, &format!("{bin} hook codex")),
+                    ("PreToolUse", Some(".*"), &format!("{bin} hook codex")),
+                    ("UserPromptSubmit", None, &format!("{bin} hook codex")),
                 ],
+                false,
             )?;
             if changed || opts.force {
                 lines.push(write_config(&path, &config, opts.dry_run)?);
@@ -464,17 +557,20 @@ pub fn cmd_integrate(opts: &Opts) -> Result<i32, String> {
                     path.display()
                 ));
             }
-            // Codex hooks are on by default; only warn if explicitly off.
-            let toml_path = root.join(".codex/config.toml");
-            if let Ok(text) = std::fs::read_to_string(&toml_path) {
-                if text.lines().any(|l| {
-                    let l = l.trim();
-                    l.starts_with("hooks") && l.contains("false")
-                }) {
-                    lines.push(format!(
-                        "WARNING: {} appears to set hooks = false; remove that or SkillLock cannot gate Codex.",
-                        toml_path.display()
-                    ));
+            // Codex hooks are on by default; only warn if explicitly
+            // off in project or user-global config.
+            let mut toml_paths = vec![root.join(".codex/config.toml")];
+            if let Some(home) = home_dir() {
+                toml_paths.push(home.join(".codex/config.toml"));
+            }
+            for toml_path in toml_paths {
+                if let Ok(text) = std::fs::read_to_string(&toml_path) {
+                    if codex_hooks_disabled(&text) {
+                        lines.push(format!(
+                            "WARNING: {} sets [features] hooks = false; remove that or SkillLock cannot gate Codex.",
+                            toml_path.display()
+                        ));
+                    }
                 }
             }
             lines.push(
@@ -484,9 +580,16 @@ pub fn cmd_integrate(opts: &Opts) -> Result<i32, String> {
         }
         "opencode" => {
             let path = root.join(".opencode/plugins/skilllock.ts");
+            let plugin = match &opts.bin_path {
+                Some(p) => OPENCODE_PLUGIN.replace(
+                    "\"skilllock\"",
+                    &serde_json::json!(p.display().to_string()).to_string(),
+                ),
+                None => OPENCODE_PLUGIN.to_string(),
+            };
             if path.exists() && !opts.force {
                 let existing = std::fs::read_to_string(&path).unwrap_or_default();
-                if existing == OPENCODE_PLUGIN {
+                if existing == plugin {
                     lines.push(format!(
                         "{} already up to date; nothing to do",
                         path.display()
@@ -501,7 +604,7 @@ pub fn cmd_integrate(opts: &Opts) -> Result<i32, String> {
                 lines.push(format!(
                     "[dry-run] would write {} ({} bytes)",
                     path.display(),
-                    OPENCODE_PLUGIN.len()
+                    plugin.len()
                 ));
             } else {
                 if let Some(parent) = path.parent() {
@@ -516,7 +619,7 @@ pub fn cmd_integrate(opts: &Opts) -> Result<i32, String> {
                         ));
                     }
                 }
-                write_atomic(&path, OPENCODE_PLUGIN.as_bytes())?;
+                write_atomic(&path, plugin.as_bytes())?;
                 lines.push(format!("wrote {}", path.display()));
             }
             lines.push(
