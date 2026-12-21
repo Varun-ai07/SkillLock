@@ -29,6 +29,13 @@ COMMANDS
   check-signature   Verify the lockfile signature
   doctor            Diagnose this project (skills, lockfile, signature)
   completions SHELL Print bash/zsh/fish shell completions
+  hook HARNESS      Runtime gate for claude-code|codex|opencode hooks:
+                    reads hook JSON on stdin, verifies, and BLOCKS
+                    (exit 2 + deny JSON) on any mismatch. Fail-closed.
+  integrate HARNESS Merge SkillLock hooks into claude-code
+                    (.claude/settings.json), codex (.codex/hooks.json),
+                    or opencode (.opencode/plugins/skilllock.ts).
+                    Never clobbers existing hooks; --dry-run previews.
 
 FLAGS
   --root DIR        Project root to scan (default: .)
@@ -42,8 +49,14 @@ FLAGS
   --key FILE        Signing key path (default: <root>/skilllock.key)
   --pub FILE        Public key path (default: <root>/skilllock.pub)
   --sig FILE        Signature path (default: <lockfile>.sig)
-  --force           Discard unreadable lockfile (lock) or overwrite an
-                    existing signing keypair (keygen)
+  --force           Discard unreadable lockfile (lock), overwrite an
+                    existing signing keypair (keygen), or rewrite
+                    integration config (integrate)
+  --global          Operate on user-global skills (~/.claude/skills,
+                    ~/.agents/skills, ~/.config/opencode/skills);
+                    lockfile defaults to ~/.skilllock/skilllock.lock
+  --dry-run         integrate: show changes, write nothing
+  --project-only    hook: skip user-global skill verification
   -h, --help        This help
   -V, --version     Version
 
@@ -52,11 +65,15 @@ FLAGS
 
 SKILL ROOTS SCANNED
   .opencode/skills/  .claude/skills/  .agents/skills/
+  Without --root, the nearest skilllock.lock is found walking upward
+  (subdirectory launches still verify the project). --global scans
+  ~/.claude/skills, ~/.agents/skills, ~/.config/opencode/skills.
   (each immediate subfolder containing SKILL.md is one skill;
    symlinked skills/roots and special files are refused, .git is ignored)
 
 EXIT CODES
   0 ok · 1 verification/audit failure · 2 usage or IO error
+  hook: 0 allow · 2 block (harness deny protocol; never fail-open)
 ";
 
 fn parse(args: &[String]) -> Result<(String, Opts), String> {
@@ -120,6 +137,9 @@ fn parse(args: &[String]) -> Result<(String, Opts), String> {
             "--pub" => opts.pubkey = Some(PathBuf::from(take_value("--pub", &mut i)?)),
             "--sig" => opts.sig = Some(PathBuf::from(take_value("--sig", &mut i)?)),
             "--fail-on" => opts.fail_on = Some(take_value("--fail-on", &mut i)?),
+            "--global" => bool_flag!("--global", opts.global),
+            "--dry-run" => bool_flag!("--dry-run", opts.dry_run),
+            "--project-only" => bool_flag!("--project-only", opts.project_only),
             "-h" | "--help" => {
                 if inline_value.is_some() {
                     return Err("flag --help does not take a value".into());
@@ -178,7 +198,7 @@ fn push_positional(command: &mut Option<String>, opts: &mut Opts, value: &str) {
 /// Reject flags/positionals a command does not accept, so a typo cannot be
 /// silently ignored (`skilllock verify --yes` must not look like it pinned).
 fn validate(command: &str, opts: &Opts) -> Result<(), String> {
-    let want_args = if matches!(command, "revoke" | "completions") {
+    let want_args = if matches!(command, "revoke" | "completions" | "hook" | "integrate") {
         1
     } else {
         0
@@ -193,12 +213,23 @@ fn validate(command: &str, opts: &Opts) -> Result<(), String> {
     // Every flag must belong to the command: a silently ignored flag
     // (`verify --yes`, `audit --lock x`) looks like it did something.
     let allowed: &[&str] = match command {
-        "lock" | "init" => &["--root", "--lock", "--json", "--force"],
-        "verify" => &["--root", "--lock", "--json", "--pub", "--sig"],
-        "audit" => &["--root", "--json", "--fail-on"],
-        "list" => &["--root", "--json"],
-        "update" => &["--root", "--lock", "--json", "--yes"],
-        "revoke" => &["--root", "--lock", "--json", "--reason"],
+        "lock" | "init" => &["--root", "--lock", "--json", "--force", "--global"],
+        "verify" => &["--root", "--lock", "--json", "--pub", "--sig", "--global"],
+        "audit" => &["--root", "--json", "--fail-on", "--global"],
+        "list" => &["--root", "--json", "--global"],
+        "update" => &["--root", "--lock", "--json", "--yes", "--global"],
+        "revoke" => &["--root", "--lock", "--json", "--reason", "--global"],
+        "hook" => &[
+            "--root",
+            "--lock",
+            "--json",
+            "--pub",
+            "--sig",
+            "--fail-on",
+            "--global",
+            "--project-only",
+        ],
+        "integrate" => &["--root", "--json", "--dry-run", "--force"],
         "keygen" => &["--root", "--json", "--key", "--pub", "--force"],
         "sign" => &["--root", "--lock", "--json", "--key", "--pub", "--sig"],
         "check-signature" => &["--root", "--lock", "--json", "--pub", "--sig"],
@@ -273,6 +304,8 @@ fn run() -> i32 {
             | "check-signature"
             | "doctor"
             | "completions"
+            | "hook"
+            | "integrate"
     );
     if !known {
         return report_error(
@@ -320,6 +353,8 @@ fn run() -> i32 {
         "check-signature" => commands::cmd_check_signature(&opts),
         "doctor" => commands::cmd_doctor(&opts),
         "completions" => commands::cmd_completions(&opts),
+        "hook" => skilllock::hooks::cmd_hook(&opts),
+        "integrate" => skilllock::hooks::cmd_integrate(&opts),
         _ => unreachable!("known commands checked above"),
     };
     match result {

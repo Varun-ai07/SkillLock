@@ -354,3 +354,31 @@ cargo check --all-targets --target x86_64-pc-windows-gnu clean (full
 test-binary link needs mingw dlltool, absent in this VM), release build,
 dogfood verify OK, audit --fail-on critical exit 0. Workflow on GitHub
 diffed identical to workflows-fixed/skilllock.yml.
+
+## Step 10 — v0.4.0 harness runtime enforcement (2026-12-22)
+
+Research first (official docs, docs/hook-research*.md): Claude Code and
+Codex PreToolUse exit 1 fails OPEN; blocking is exit 2 and/or deny JSON.
+SessionStart cannot block anywhere. Typed /skill bypasses Claude
+PreToolUse (UserPromptExpansion gates it); injected shell needs
+PreSkillShellCommand; onFailure=block (v2.1.295+) closes crash/timeout
+fail-open. Codex hooks exist (.codex/hooks.json, on by default) but are
+skipped until trusted in /hooks; no skill-invocation event. OpenCode
+plugin tool.execute.before throwing blocks; V1/V2 APIs incompatible,
+generated plugin supports both.
+
+Built: `hook <harness>` fail-closed gate (exit 2 + deny JSON; missing/
+corrupt lockfile, bad/deleted sig, revoked/changed/unpinned global,
+--fail-on breach all block; malformed payload still verifies);
+`integrate <harness>` merge-safe config scaffolding (malformed JSON
+refused, idempotent, --dry-run/--force, symlink refusal); `--global`
+pinning (~/.skilllock/skilllock.lock); upward lockfile discovery.
+Bug found by smoke test: lock --global failed when ~/.skilllock absent
+— write_atomic now creates parent dirs.
+
+Latency: dogfood hook allow-path 71.8ms median with permission
+inference; hash-only fast path (inference only when --fail-on) →
+6.1ms median incl. process start, 6 skills. Small project ~4.5ms.
+
+Gate: fmt clean, clippy host + windows-gnu clean, 97 tests pass
+(11 new tests/hooks.rs), release build, dogfood verify/audit, demo 0.

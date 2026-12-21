@@ -12,9 +12,9 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-2e6b57?style=flat-square&labelColor=0b1411"></a>
-  <img alt="Version 0.3.0" src="https://img.shields.io/badge/version-0.3.0-b08d4f?style=flat-square&labelColor=0b1411">
+  <img alt="Version 0.4.0" src="https://img.shields.io/badge/version-0.4.0-b08d4f?style=flat-square&labelColor=0b1411">
   <img alt="Rust 1.74 or newer" src="https://img.shields.io/badge/rust-1.74%2B-b08d4f?style=flat-square&labelColor=0b1411">
-  <img alt="86 tests passing" src="https://img.shields.io/badge/tests-86%20passing-2e6b57?style=flat-square&labelColor=0b1411">
+  <img alt="97 tests passing" src="https://img.shields.io/badge/tests-97%20passing-2e6b57?style=flat-square&labelColor=0b1411">
   <img alt="No network, no telemetry" src="https://img.shields.io/badge/network-none-2e6b57?style=flat-square&labelColor=0b1411">
 </p>
 
@@ -32,7 +32,7 @@
 
 ---
 
-> **Status: v0.3.0, pre-1.0.** The CLI is hardened and dogfooded (see
+> **Status: v0.4.0, pre-1.0.** The CLI is hardened and dogfooded (see
 > [Evidence](#evidence-not-adjectives)); a public revocation registry and
 > publisher identities do not exist yet, and public package routes are
 > prepared but not published. What SkillLock does not do is stated plainly
@@ -205,7 +205,7 @@ $ skilllock verify
 OK  1 skill(s) match skilllock.lock — nothing changed silently.
 
 $ skilllock doctor
-skilllock 0.3.0 — doctor
+skilllock 0.4.0 — doctor
   [ok] skills discovered          1 skill(s) under .
   [ok] lockfile                   skilllock.lock pins 1 skill(s), 0 revocation(s)
   [ok] signature                  none (optional; run `skilllock keygen && skilllock sign`)
@@ -246,13 +246,49 @@ evidence, not a guarantee — review skills before first lock.
 | `check-signature` | Verify the lockfile signature |
 | `doctor` | Diagnose this project: skills, lockfile, signature, key permissions |
 | `completions <shell>` | Print bash/zsh/fish shell completions |
+| `hook <harness>` | Runtime gate for claude-code/codex/opencode: verify, then **block** (exit 2 + deny JSON) on any mismatch |
+| `integrate <harness>` | Merge SkillLock hooks into harness config (never clobbers; `--dry-run`) |
 
 Flags: `--root DIR`, `--lock FILE`, `--json`, `--yes`, `--reason TEXT`,
-`--fail-on LEVEL`, `--key/--pub/--sig FILE`, `--force`.
+`--fail-on LEVEL`, `--key/--pub/--sig FILE`, `--force`, `--global`
+(user-global skills), `--dry-run`, `--project-only`.
+Without `--root`, the nearest `skilllock.lock` is found walking upward,
+so launching an agent in a subfolder still verifies the project.
 Every command supports `--json` (errors included, always a
 `{"ok": ...}` envelope). Exit codes: `0` ok, `1` verification or audit
 failure, `2` usage or IO error — so CI can tell "a skill changed" from
 "the tool could not run". Full reference: `skilllock --help`.
+
+## Block unverified skills at runtime (Claude Code, Codex, OpenCode)
+
+CI catches drift before merge; hooks catch it before the agent loads a
+skill. One command per harness:
+
+```bash
+skilllock lock                 # pin project skills
+skilllock lock --global        # pin user-global skills (~/.claude/skills etc.)
+skilllock integrate claude-code   # or: codex | opencode
+```
+
+What that installs, and what happens on mismatch:
+
+- **Claude Code** — `PreToolUse` (matcher `Skill`), `UserPromptExpansion`
+  (typed `/skill`), and `PreSkillShellCommand` hooks in
+  `.claude/settings.json`, with `"onFailure": "block"`. A changed,
+  revoked, missing, or badly-signed lockfile **denies the skill load**
+  with the reason shown to the agent. `SessionStart` warns (it cannot
+  block — no harness lets it).
+- **Codex** — `PreToolUse` + `UserPromptSubmit` hooks in
+  `.codex/hooks.json`. Codex skips new hooks until you trust them:
+  run `/hooks` in Codex and approve SkillLock once.
+- **OpenCode** — `.opencode/plugins/skilllock.ts` gates the `skill`
+  tool and `SKILL.md` reads; verification failure throws and blocks.
+
+The gate is fail-closed: missing/corrupt lockfile, invalid signature,
+unpinned user-global skills, or a skill over your `--fail-on` risk
+threshold all block. Exit 1 would fail *open* in these harnesses, so
+`skilllock hook` blocks with exit 2 + deny JSON. Protocol details and
+honest limits: [docs/hook-research.md](docs/hook-research.md).
 
 ## CI
 
@@ -291,7 +327,7 @@ A security tool should show its work. Measured on this codebase
 
 | Check | Result |
 | --- | --- |
-| Test suite | **86 tests pass** (unit, CLI, hardening, deep, fuzz, property) |
+| Test suite | **97 tests pass** (unit, CLI, hardening, deep, fuzz, property, hooks) |
 | Fuzzing | **122,000+ mutated inputs** (lockfile, frontmatter, inference, binary runs): 0 panics, 0 bad exit codes, `--json` always valid |
 | Property tests | Invariants hold: any byte change fails verify; revoked always flagged; digests deterministic |
 | Mutation testing | 279 mutants in core logic; missed clusters got targeted tests |
@@ -310,11 +346,14 @@ A security tool should show its work. Measured on this codebase
   `audit` helps you see it; the decision is still yours.
 - **Permission inference is heuristic.** Skills can ask for dangerous
   things in words the scanner does not know. Clean audit ≠ safe.
-- **No runtime enforcement.** SkillLock pins and inspects; it does not
-  sandbox the agent or intercept tool calls.
+- **Runtime enforcement is hook-deep, not a sandbox.** `integrate`
+  blocks skill loading in Claude Code/Codex/OpenCode, but a user can
+  disable hooks, Codex hooks need a one-time trust approval, and
+  SessionStart cannot block in any harness. SkillLock does not sandbox
+  the agent or intercept arbitrary tool calls.
 - **No public registry or publisher identity yet.** Revocations travel
-  with your lockfile. A public revocation registry, harness install
-  hooks, and signed publisher identities are the roadmap (below).
+  with your lockfile. A public revocation registry and signed publisher
+  identities are the roadmap (below).
 - **The public key next to the lockfile is the trust anchor.** Pin its
   fingerprint out-of-band for high-assurance use.
 - **Exact-bytes pinning.** A CRLF/LF line-ending conversion is a change
@@ -343,8 +382,9 @@ is that a human decides, on purpose.
 
 ## Roadmap
 
-- **0.4** — public revocation registry; harness-native install hooks
-  (block loading unverified skills); signed publisher identities.
+- **0.4** — harness-native runtime hooks (shipped: Claude Code, Codex,
+  OpenCode). Next: public revocation registry; signed publisher
+  identities.
 - Public releases: GitHub Releases with checksums and SBOM, Homebrew,
   crates.io (packaging prepared, awaiting first publish).
 
@@ -358,6 +398,7 @@ panics on user input, no network at runtime — ever. See
 ## Docs
 
 - [docs/FAQ.md](docs/FAQ.md) — first run, every common error and its fix
+- [docs/hook-research.md](docs/hook-research.md) — verified harness hook protocols and limits
 - [docs/skilllock-lock.schema.json](docs/skilllock-lock.schema.json) — lockfile JSON Schema for integrators
 - [CHANGELOG.md](CHANGELOG.md) — what changed, version by version
 - [BUILD_LOG.md](BUILD_LOG.md) — how this was built and verified, evidence included

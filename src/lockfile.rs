@@ -1,4 +1,4 @@
-use crate::discover::SKILL_ROOTS;
+use crate::discover::{GLOBAL_SKILL_ROOTS, SKILL_ROOTS};
 use crate::hash;
 use crate::permissions::Permissions;
 use serde::{Deserialize, Serialize};
@@ -67,6 +67,12 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// (`create_new`): a pre-planted symlink at a predictable temp path
 /// (`.skilllock.lock.tmp-<pid>`) must never redirect the write.
 pub fn write_atomic_mode(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+    }
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
     let dir: &Path = dir.unwrap_or(Path::new("."));
     let name = path
@@ -239,14 +245,18 @@ impl Lockfile {
                 return Err(format!("skill at {} has an invalid name", skill.source));
             }
             // Source must be exactly <known-root>/<one component>.
-            let source_ok = SKILL_ROOTS.iter().any(|root| {
-                skill
-                    .source
-                    .strip_prefix(root)
-                    .and_then(|rest| rest.strip_prefix('/'))
-                    .map(|name| valid_rel_path(name) && !name.contains('/'))
-                    .unwrap_or(false)
-            });
+            let source_ok = SKILL_ROOTS
+                .iter()
+                .map(|r| r.to_string())
+                .chain(GLOBAL_SKILL_ROOTS.iter().map(|r| format!("global/{r}")))
+                .any(|root| {
+                    skill
+                        .source
+                        .strip_prefix(&root)
+                        .and_then(|rest| rest.strip_prefix('/'))
+                        .map(|name| valid_rel_path(name) && !name.contains('/'))
+                        .unwrap_or(false)
+                });
             if !source_ok {
                 return Err(format!(
                     "skill source {:?} is not a known skill location",

@@ -1,6 +1,6 @@
 [package]
 name = "skilllock"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Signed lockfile for AI agent skills: pin, verify, audit, revoke"
 license = "Apache-2.0"

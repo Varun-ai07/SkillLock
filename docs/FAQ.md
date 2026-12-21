@@ -73,3 +73,37 @@ ambiguous; revoke by digest instead.
   new schema preserving revocations, and the changelog calls out any
   breaking change before release. Deprecations are announced at least
   one minor release before removal.
+
+## Harness integration (Claude Code, Codex, OpenCode)
+
+**Setup (copy-paste):**
+
+```bash
+skilllock lock                    # pin project skills
+skilllock lock --global           # pin user-global skills
+skilllock integrate claude-code   # pick your harness: claude-code | codex | opencode
+```
+
+**Codex hooks do nothing after integrate.** Codex skips new/changed
+hooks until you trust them: run `/hooks` inside Codex and approve the
+SkillLock hooks. Also check `.codex/config.toml` does not set
+`hooks = false` (`integrate` warns if it does).
+
+**The hook blocks everything / my global skills.** User-global skills
+(`~/.claude/skills`, `~/.agents/skills`, `~/.config/opencode/skills`)
+load in every project, so unpinned global skills block the gate.
+Review them, run `skilllock lock --global`, or pass `--project-only`
+to the hook command in your harness config to opt out explicitly.
+
+**Can SessionStart block a bad skill?** No — in Claude Code and Codex
+SessionStart can only warn/inject context, and OpenCode has no session
+veto. SkillLock warns at SessionStart and hard-blocks at skill
+invocation (`PreToolUse`/`UserPromptExpansion`/plugin throw).
+
+**Why exit 2?** Exit 1 is a non-blocking warning in Claude Code/Codex
+hooks — the tool call proceeds. `skilllock hook` blocks with exit 2
+plus a deny JSON payload, and fails closed on missing/corrupt
+lockfiles and bad signatures. See docs/hook-research.md.
+
+**I launched the agent from a subfolder.** Without `--root`, SkillLock
+walks upward to the nearest `skilllock.lock`, like git/cargo.

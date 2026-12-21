@@ -8,6 +8,16 @@ use std::path::{Path, PathBuf};
 
 pub const SKILL_ROOTS: &[&str] = &[".opencode/skills", ".claude/skills", ".agents/skills"];
 
+/// User-global skill roots, relative to the home directory. Agents load
+/// these in every project, so a project-only lockfile cannot see them;
+/// `skilllock lock --global` pins them in ~/.skilllock/skilllock.lock
+/// with sources prefixed `global/`.
+pub const GLOBAL_SKILL_ROOTS: &[&str] = &[
+    ".claude/skills",
+    ".agents/skills",
+    ".config/opencode/skills",
+];
+
 /// Bounds so a hostile or accidental skill tree cannot exhaust memory or
 /// hang the tool. Hashing itself streams, so file *size* is unbounded.
 const MAX_FILES_PER_SKILL: usize = 10_000;
@@ -159,7 +169,7 @@ fn collect_files(
     Ok(())
 }
 
-fn load_skill(root: &Path, dir: &Path) -> Result<(SkillEntry, Vec<String>), String> {
+fn load_skill(root: &Path, dir: &Path, infer: bool) -> Result<(SkillEntry, Vec<String>), String> {
     let mut files = Vec::new();
     collect_files(dir, dir, 0, &mut files)?;
     files.sort();
@@ -223,7 +233,22 @@ fn load_skill(root: &Path, dir: &Path) -> Result<(SkillEntry, Vec<String>), Stri
         .to_string();
     let source = rel_slash(root, dir)?;
 
-    let mut permissions = permissions::infer(&texts);
+    // Hash-only mode (hook gate): skip permission inference, the
+    // expensive text scan. Content identity is still fully verified;
+    // only the recorded-manifest comparison is skipped by the caller.
+    let mut permissions = if infer {
+        permissions::infer(&texts)
+    } else {
+        permissions::Permissions {
+            risk: "low".into(),
+            reasons: Vec::new(),
+            shell: Vec::new(),
+            network: Vec::new(),
+            filesystem: Vec::new(),
+            env: Vec::new(),
+            tools: Vec::new(),
+        }
+    };
     if scan_truncated {
         permissions.reasons.push(
             "skill content exceeds the audit scan budget; permission inference is partial"
@@ -271,6 +296,30 @@ pub struct Discovery {
 /// Discover every skill under the known skill roots of `root`, sorted by
 /// source path for deterministic output.
 pub fn discover(root: &Path) -> Result<Discovery, String> {
+    discover_from(root, SKILL_ROOTS, "", true)
+}
+
+/// Hash-only discovery for the hook gate (no permission inference).
+pub fn discover_fast(root: &Path) -> Result<Discovery, String> {
+    discover_from(root, SKILL_ROOTS, "", false)
+}
+
+/// Discover user-global skills under `home`; sources are prefixed
+/// `global/` so they can never collide with project sources.
+pub fn discover_global(home: &Path) -> Result<Discovery, String> {
+    discover_from(home, GLOBAL_SKILL_ROOTS, "global/", true)
+}
+
+pub fn discover_global_fast(home: &Path) -> Result<Discovery, String> {
+    discover_from(home, GLOBAL_SKILL_ROOTS, "global/", false)
+}
+
+fn discover_from(
+    root: &Path,
+    roots: &[&str],
+    source_prefix: &str,
+    infer: bool,
+) -> Result<Discovery, String> {
     let root_meta = fs::metadata(root)
         .map_err(|e| format!("project root {} cannot be read: {e}", root.display()))?;
     if !root_meta.is_dir() {
@@ -281,7 +330,7 @@ pub fn discover(root: &Path) -> Result<Discovery, String> {
     }
     let mut skills = Vec::new();
     let mut warnings = Vec::new();
-    for rel_root in SKILL_ROOTS {
+    for rel_root in roots {
         // Every intermediate component must be a real directory: a
         // symlinked `.opencode` would silently redirect the whole skill
         // root outside the project even though `skills/` itself is real.
@@ -344,7 +393,10 @@ pub fn discover(root: &Path) -> Result<Discovery, String> {
                 if child.join("SKILL.md").is_file() {
                     // SKILL.md itself being a symlink is caught in collect_files.
                     {
-                        let (entry, mut w) = load_skill(root, &child)?;
+                        let (mut entry, mut w) = load_skill(root, &child, infer)?;
+                        if !source_prefix.is_empty() {
+                            entry.source = format!("{source_prefix}{}", entry.source);
+                        }
                         skills.push(entry);
                         warnings.append(&mut w);
                     }

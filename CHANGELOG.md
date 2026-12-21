@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0 — harness runtime enforcement
+
+- `skilllock hook <claude-code|codex|opencode>`: fail-closed runtime
+  gate. Reads hook JSON on stdin, verifies project + user-global
+  skills, blocks with exit 2 + deny JSON (exit 1 fails open in these
+  harnesses — verified against official docs, docs/hook-research.md).
+  Missing/corrupt lockfile, bad/deleted signature, revoked/changed/
+  unpinned skills, and `--fail-on` threshold breaches all block.
+  SessionStart warns via additionalContext (cannot block anywhere).
+- `skilllock integrate <harness>`: merges hooks into
+  `.claude/settings.json` / `.codex/hooks.json` or generates
+  `.opencode/plugins/skilllock.ts` (V1+V2). Never clobbers existing
+  hooks, refuses malformed JSON, idempotent, `--dry-run`/`--force`.
+- `--global`: pin/verify user-global skills (~/.claude/skills,
+  ~/.agents/skills, ~/.config/opencode/skills) in
+  ~/.skilllock/skilllock.lock. Hooks block unpinned global skills
+  unless `--project-only`.
+- Upward lockfile discovery: without `--root`, the nearest
+  skilllock.lock is found walking up from cwd (subdirectory launches).
+- 11 new hook/integrate integration tests (97 total).
+
 ## 0.3.0 — deep-verification release
 
 Verified far beyond unit tests: 120k mutation-fuzz iterations, property

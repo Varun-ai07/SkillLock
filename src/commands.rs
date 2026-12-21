@@ -37,6 +37,13 @@ pub struct Opts {
     pub pubkey: Option<PathBuf>,
     pub sig: Option<PathBuf>,
     pub fail_on: Option<String>,
+    /// Pin/verify user-global skills (~/.claude/skills etc.) instead of
+    /// project skills; lockfile defaults to ~/.skilllock/skilllock.lock.
+    pub global: bool,
+    /// integrate: print what would change, write nothing.
+    pub dry_run: bool,
+    /// hook: do not also verify user-global skills.
+    pub project_only: bool,
     pub args: Vec<String>,
     /// Flags explicitly present, for per-command validation.
     pub seen: BTreeSet<String>,
@@ -55,6 +62,9 @@ impl Default for Opts {
             pubkey: None,
             sig: None,
             fail_on: None,
+            global: false,
+            dry_run: false,
+            project_only: false,
             args: Vec::new(),
             seen: BTreeSet::new(),
         }
@@ -71,13 +81,85 @@ pub struct Paths {
     pub sig: PathBuf,
 }
 
+/// User home directory (HOME, or USERPROFILE on Windows).
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+}
+
+/// Walk upward from `start` looking for skilllock.lock, like git/cargo
+/// finding their project root. Returns the directory containing it.
+pub fn find_lock_root(start: &Path) -> Option<PathBuf> {
+    let abs = abs_norm(start);
+    let mut dir: &Path = &abs;
+    loop {
+        if dir.join("skilllock.lock").is_file() {
+            return Some(dir.to_path_buf());
+        }
+        dir = dir.parent()?;
+    }
+}
+
 impl Opts {
+    /// The directory skills are discovered from. With --global it is the
+    /// home directory. An explicit --root is honoured exactly. Otherwise
+    /// walk upward from the root (default cwd) to the nearest
+    /// skilllock.lock so launching an agent in a subfolder still finds
+    /// the project lockfile; with no lockfile anywhere, the root itself.
+    pub fn effective_root(&self) -> PathBuf {
+        if self.global {
+            if let Some(home) = home_dir() {
+                return home;
+            }
+        }
+        if self.seen.contains("--root") {
+            return self.root.clone();
+        }
+        find_lock_root(&self.root).unwrap_or_else(|| self.root.clone())
+    }
+
+    pub fn discover(&self) -> Result<Discovery, String> {
+        self.discover_mode(true)
+    }
+
+    pub fn discover_mode(&self, infer: bool) -> Result<Discovery, String> {
+        if self.global {
+            let home = home_dir().ok_or("cannot determine home directory (HOME unset)")?;
+            if infer {
+                discover::discover_global(&home)
+            } else {
+                discover::discover_global_fast(&home)
+            }
+        } else if infer {
+            discover::discover(&self.effective_root())
+        } else {
+            discover::discover_fast(&self.effective_root())
+        }
+    }
+
     pub fn paths(&self) -> Paths {
         // Avoid "./skilllock.lock" noise when root is the current directory.
-        let base = if self.root == std::path::Path::new(".") {
-            PathBuf::new()
+        let base = if self.global {
+            // Global trust files live together, not loose in $HOME.
+            home_dir()
+                .map(|h| h.join(".skilllock"))
+                .unwrap_or_else(|| PathBuf::from(".skilllock"))
+        } else if self.seen.contains("--root") {
+            if self.root == std::path::Path::new(".") {
+                PathBuf::new()
+            } else {
+                self.root.clone()
+            }
         } else {
-            self.root.clone()
+            // Subdirectory invocation: defaults follow the lockfile found
+            // walking upward, so verify/sign/revoke act on the project.
+            match find_lock_root(&self.root) {
+                Some(dir) => dir,
+                None if self.root == std::path::Path::new(".") => PathBuf::new(),
+                None => self.root.clone(),
+            }
         };
         let lock = self
             .lock
@@ -195,13 +277,19 @@ fn ensure_distinct(a: &Path, a_label: &str, b: &Path, b_label: &str) -> Result<(
 /// never pass and the pin would include its own lockfile.
 fn ensure_outside_skills(opts: &Opts, path: &Path, label: &str) -> Result<(), String> {
     let target = abs_norm(path);
-    for rel in discover::SKILL_ROOTS {
-        let root = abs_norm(&opts.root.join(rel));
+    let base = opts.effective_root();
+    let roots: &[&str] = if opts.global {
+        discover::GLOBAL_SKILL_ROOTS
+    } else {
+        discover::SKILL_ROOTS
+    };
+    for rel in roots {
+        let root = abs_norm(&base.join(rel));
         if target.starts_with(&root) {
             return Err(format!(
                 "{label} {} is inside the scanned skill root {}; put it in the project root instead",
                 clean_path(path),
-                clean_path(&opts.root.join(rel))
+                clean_path(&base.join(rel))
             ));
         }
     }
@@ -246,7 +334,7 @@ fn stale_sig_note(paths: &Paths, json: bool) {
 pub fn cmd_lock(opts: &Opts) -> Result<i32, String> {
     let paths = opts.paths();
     ensure_outside_skills(opts, &paths.lock, "lockfile")?;
-    let discovery = discover::discover(&opts.root)?;
+    let discovery = opts.discover()?;
     emit_warnings(&discovery, opts.json);
     let skills = discovery.skills;
     if skills.is_empty() {
@@ -327,7 +415,7 @@ pub struct Issue {
     pub detail: Vec<String>,
 }
 
-fn issue_json(issues: &[Issue]) -> serde_json::Value {
+pub fn issue_json(issues: &[Issue]) -> serde_json::Value {
     serde_json::Value::Array(
         issues
             .iter()
@@ -343,6 +431,10 @@ fn issue_json(issues: &[Issue]) -> serde_json::Value {
 }
 
 pub fn diff(lock: &Lockfile, current: &[SkillEntry]) -> Vec<Issue> {
+    diff_mode(lock, current, true)
+}
+
+pub fn diff_mode(lock: &Lockfile, current: &[SkillEntry], compare_permissions: bool) -> Vec<Issue> {
     let mut issues = Vec::new();
     let current_by_source: BTreeMap<&str, &SkillEntry> =
         current.iter().map(|s| (s.source.as_str(), s)).collect();
@@ -408,7 +500,7 @@ pub fn diff(lock: &Lockfile, current: &[SkillEntry]) -> Vec<Issue> {
                     });
                 } else if cur.name != locked.name
                     || cur.description != locked.description
-                    || cur.permissions != locked.permissions
+                    || (compare_permissions && cur.permissions != locked.permissions)
                 {
                     // Content identical but recorded metadata differs: the
                     // lockfile was edited (e.g. risk grade lowered).
@@ -445,7 +537,7 @@ pub fn diff(lock: &Lockfile, current: &[SkillEntry]) -> Vec<Issue> {
     issues
 }
 
-fn print_issues(issues: &[Issue]) {
+pub fn print_issues(issues: &[Issue]) {
     for issue in issues {
         say!("  [{}] {}", issue.kind, clean(&issue.skill));
         for d in &issue.detail {
@@ -454,23 +546,39 @@ fn print_issues(issues: &[Issue]) {
     }
 }
 
-pub fn cmd_verify(opts: &Opts) -> Result<i32, String> {
+/// Core verification shared by `verify` and `hook`: signature
+/// fail-closed checks plus lockfile diff. Returns issues (empty = pass)
+/// and the discovered skills. Err = lockfile unreadable/corrupt or
+/// discovery refused — callers in hook mode must treat Err as block.
+/// (issues, discovered skills, warnings, locked skill count)
+pub type VerifyOutcome = (Vec<Issue>, Vec<SkillEntry>, Vec<String>, usize);
+
+pub fn verify_issues(opts: &Opts) -> Result<VerifyOutcome, String> {
+    verify_issues_mode(opts, true)
+}
+
+/// `infer=false` is the hook fast path: hashes, revocations, signature
+/// and metadata still verified; permission inference (the expensive
+/// text scan) and manifest comparison skipped. Used only when no
+/// --fail-on threshold needs risk grades.
+pub fn verify_issues_mode(opts: &Opts, infer: bool) -> Result<VerifyOutcome, String> {
     let paths = opts.paths();
     let lock = Lockfile::read(&paths.lock)?;
+    let mut issues = Vec::new();
     // Signature downgrade is fail-closed: a public key with no signature
     // means the .sig was deleted; refuse rather than verify unsigned.
     if paths.pubkey.exists() && !paths.sig.exists() {
-        if opts.json {
-            say!(
-                "{}",
-                serde_json::json!({"ok": false, "error": "public key exists but signature is missing; refusing unsigned verify"})
-            );
-        } else {
-            say!("FAIL  {} exists but {} is missing — signature was removed; refusing unsigned verify.", clean_path(&paths.pubkey), clean_path(&paths.sig));
-        }
-        return Ok(1);
+        issues.push(Issue {
+            skill: "(lockfile)".into(),
+            kind: "signature".into(),
+            detail: vec![format!(
+                "{} exists but {} is missing — signature was removed; refusing unsigned verify",
+                clean_path(&paths.pubkey),
+                clean_path(&paths.sig)
+            )],
+        });
+        return Ok((issues, Vec::new(), Vec::new(), lock.skills.len()));
     }
-    // If a signature exists, it must verify — fail closed.
     if paths.sig.exists() {
         if !paths.pubkey.exists() {
             return Err(format!(
@@ -480,34 +588,44 @@ pub fn cmd_verify(opts: &Opts) -> Result<i32, String> {
             ));
         }
         if !sign::check_signature(&paths.pubkey, &paths.lock, &paths.sig)? {
-            if opts.json {
-                say!(
-                    "{}",
-                    serde_json::json!({"ok": false, "error": "lockfile signature does not verify"})
-                );
-            } else {
-                say!("FAIL  lockfile signature does not verify — the lockfile itself was changed after signing.");
-            }
-            return Ok(1);
+            issues.push(Issue {
+                skill: "(lockfile)".into(),
+                kind: "signature".into(),
+                detail: vec![
+                    "lockfile signature does not verify — the lockfile itself was changed after signing"
+                        .into(),
+                ],
+            });
+            return Ok((issues, Vec::new(), Vec::new(), lock.skills.len()));
         }
     }
-    let discovery = discover::discover(&opts.root)?;
-    emit_warnings(&discovery, opts.json);
-    let issues = diff(&lock, &discovery.skills);
+    let discovery = opts.discover_mode(infer)?;
+    let issues = diff_mode(&lock, &discovery.skills, infer);
+    Ok((
+        issues,
+        discovery.skills,
+        discovery.warnings,
+        lock.skills.len(),
+    ))
+}
+
+pub fn cmd_verify(opts: &Opts) -> Result<i32, String> {
+    let paths = opts.paths();
+    let (issues, _skills, warnings, locked) = verify_issues(opts)?;
     if opts.json {
         say!(
             "{}",
             serde_json::json!({
                 "ok": issues.is_empty(),
-                "skills": lock.skills.len(),
+                "skills": locked,
                 "issues": issue_json(&issues),
-                "warnings": discovery.warnings,
+                "warnings": warnings,
             })
         );
     } else if issues.is_empty() {
         say!(
             "OK  {} skill(s) match {} — nothing changed silently.",
-            lock.skills.len(),
+            locked,
             clean_path(&paths.lock)
         );
     } else {
@@ -531,7 +649,7 @@ pub fn cmd_audit(opts: &Opts) -> Result<i32, String> {
             "--fail-on must be low|medium|high|critical, got {fail_on:?}"
         ));
     }
-    let discovery = discover::discover(&opts.root)?;
+    let discovery = opts.discover()?;
     emit_warnings(&discovery, opts.json);
     let skills = discovery.skills;
     if skills.is_empty() {
@@ -595,7 +713,7 @@ pub fn cmd_audit(opts: &Opts) -> Result<i32, String> {
 }
 
 pub fn cmd_list(opts: &Opts) -> Result<i32, String> {
-    let discovery = discover::discover(&opts.root)?;
+    let discovery = opts.discover()?;
     emit_warnings(&discovery, opts.json);
     if opts.json {
         say!(
@@ -619,7 +737,7 @@ pub fn cmd_update(opts: &Opts) -> Result<i32, String> {
     let paths = opts.paths();
     ensure_outside_skills(opts, &paths.lock, "lockfile")?;
     let lock = Lockfile::read(&paths.lock)?;
-    let discovery = discover::discover(&opts.root)?;
+    let discovery = opts.discover()?;
     emit_warnings(&discovery, opts.json);
     let current = discovery.skills;
     let issues = diff(&lock, &current);
@@ -889,7 +1007,7 @@ pub fn cmd_check_signature(opts: &Opts) -> Result<i32, String> {
 pub fn cmd_doctor(opts: &Opts) -> Result<i32, String> {
     let paths = opts.paths();
     let mut checks: Vec<(String, bool, String)> = Vec::new();
-    let discovery = discover::discover(&opts.root);
+    let discovery = opts.discover();
     match &discovery {
         Ok(d) => checks.push((
             "skills discovered".into(),
@@ -897,7 +1015,7 @@ pub fn cmd_doctor(opts: &Opts) -> Result<i32, String> {
             format!(
                 "{} skill(s) under {}",
                 d.skills.len(),
-                clean_path(&opts.root)
+                clean_path(&opts.effective_root())
             ),
         )),
         Err(e) => checks.push(("skills discovered".into(), false, clean(e))),
@@ -1006,6 +1124,8 @@ const COMMANDS: &[&str] = &[
     "check-signature",
     "doctor",
     "completions",
+    "hook",
+    "integrate",
 ];
 const FLAGS: &[&str] = &[
     "--root",
@@ -1018,6 +1138,9 @@ const FLAGS: &[&str] = &[
     "--pub",
     "--sig",
     "--force",
+    "--global",
+    "--dry-run",
+    "--project-only",
     "--help",
     "--version",
 ];
