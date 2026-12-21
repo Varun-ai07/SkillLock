@@ -19,7 +19,7 @@ jobs:
           - os: macos-latest
             target: aarch64-apple-darwin
             asset: skilllock-macos-arm64
-          - os: macos-13
+          - os: macos-latest # cross-compile x86_64; macos-13 runners retired
             target: x86_64-apple-darwin
             asset: skilllock-macos-x86_64
           - os: windows-latest
@@ -33,6 +33,8 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
       - name: Test
+        # Skip executing cross-compiled x86_64 macOS tests on arm64 runners.
+        if: matrix.target != 'x86_64-apple-darwin'
         run: cargo test --target ${{ matrix.target }}
       - name: Build release
         run: cargo build --release --locked --target ${{ matrix.target }}

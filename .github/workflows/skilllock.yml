@@ -26,7 +26,13 @@ jobs:
       # legitimately grades high (API-key env vars, install commands).
       - name: Verify locked skills have not changed silently
         shell: bash
-        run: ./target/release/skilllock verify
+        run: |
+          bin=./target/release/skilllock
+          [ "$RUNNER_OS" = "Windows" ] && bin=./target/release/skilllock.exe
+          "$bin" verify
       - name: Audit skill permissions
         shell: bash
-        run: ./target/release/skilllock audit --fail-on critical
+        run: |
+          bin=./target/release/skilllock
+          [ "$RUNNER_OS" = "Windows" ] && bin=./target/release/skilllock.exe
+          "$bin" audit --fail-on critical
