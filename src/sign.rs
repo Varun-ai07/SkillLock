@@ -137,6 +137,7 @@ pub fn sign_file(key_path: &Path, file: &Path, sig_path: &Path) -> Result<Vec<St
 
 /// Sign exact bytes already validated by the caller (no re-read race).
 pub fn sign_bytes(key_path: &Path, bytes: &[u8], sig_path: &Path) -> Result<Vec<String>, String> {
+    #[allow(unused_mut)] // mutated only in the Unix permission check below
     let mut warnings = Vec::new();
     #[cfg(unix)]
     {

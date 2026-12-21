@@ -1,0 +1,8 @@
+# SkillLock pins exact bytes. Force LF everywhere so a Windows checkout
+# (core.autocrlf) cannot silently rewrite pinned skill files to CRLF and
+# break `skilllock verify` / rustfmt.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.zip binary
+*.gz binary

@@ -303,3 +303,27 @@ tarball extract + 86 tests + fresh-user quickstart (audit/lock/verify/
 tamper-refusal) with shipped binary. Version stays 0.3.0; tarball
 repackaged from the launch-kit commit, checksums updated. No push, no
 remotes, nothing published.
+
+## Step 8 — First CI run fixes (2026-12-22)
+
+First GitHub Actions runs: ubuntu PASS, macos PASS, windows FAIL at Clippy.
+Reproduced locally with `cargo clippy --all-targets --target
+x86_64-pc-windows-gnu -- -D warnings`: `unused_mut` in `sign_bytes`
+(src/sign.rs) — the warnings vec is only mutated in the `#[cfg(unix)]`
+key-permission check; `sign_file` already carried the allow, `sign_bytes`
+did not. Fixed with the same `#[allow(unused_mut)]`.
+
+Two further Windows failures were queued behind Clippy and fixed before
+they could fire:
+- Dogfood steps ran `./target/release/skilllock`; on windows-latest the
+  binary is `skilllock.exe`. Corrected workflow selects by `$RUNNER_OS`
+  (awaiting user paste — the GitHub App lacks Workflows permission).
+- No `.gitattributes`: a CRLF Windows checkout rewrites pinned skill
+  files and `verify` fails on all 6 skills (simulated locally, exit 1).
+  Added `.gitattributes` forcing `eol=lf`.
+
+Local gate after fixes: fmt clean, clippy clean (host + windows-gnu
+target), 86 tests pass, release build, dogfood verify OK, audit
+--fail-on critical exit 0. Release workflow: macos-13 runner retired —
+x86_64 macOS now cross-compiles on macos-latest with its test execution
+skipped (awaiting user paste).
