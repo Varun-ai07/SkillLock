@@ -327,3 +327,30 @@ target), 86 tests pass, release build, dogfood verify OK, audit
 --fail-on critical exit 0. Release workflow: macos-13 runner retired —
 x86_64 macOS now cross-compiles on macos-latest with its test execution
 skipped (awaiting user paste).
+
+## Step 9 — Windows Test-step fixes (2026-12-22)
+
+CI run #4 (corrected workflows uploaded): ubuntu PASS, macos PASS,
+windows FAIL at Test (Clippy green). Logs sign-in gated; diagnosed by
+auditing every test for Windows-incompatible assumptions. Two tests
+created filenames Windows itself forbids and unwrapped the creation:
+`unpinnable_filenames_refused` (newline, backslash, CON.md, trailing
+dot) and `duplicate_flags_rejected_and_windows_chars_refused`
+(a:b, x?y, a|b, a<b) in tests/deep.rs. On Windows, creation fails (or
+the trailing dot is stripped), so the tests panicked before SkillLock
+ran. Both now assert refusal only where the bad name actually landed;
+where the OS refuses creation, that is the same protection. Product
+code unchanged — `safe_component` still refuses these names on every OS
+(unit-covered in lockfile::valid_rel_path_rejects_hostile_paths).
+
+Audited and cleared: symlink/FIFO/executable-bit/non-UTF8-argv tests are
+#[cfg(unix)]; case-collision test self-skips on case-insensitive FS;
+source paths are slash-normalised (rel_slash); fs::rename replaces on
+Windows (MOVEFILE_REPLACE_EXISTING), so atomic writes work; canonicalize
+\\?\ prefixes are consistent on both sides of aliasing checks.
+
+Local gate: fmt clean, clippy host + windows-gnu clean, 86 tests pass,
+cargo check --all-targets --target x86_64-pc-windows-gnu clean (full
+test-binary link needs mingw dlltool, absent in this VM), release build,
+dogfood verify OK, audit --fail-on critical exit 0. Workflow on GitHub
+diffed identical to workflows-fixed/skilllock.yml.

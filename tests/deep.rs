@@ -174,8 +174,22 @@ fn atomic_temp_symlink_attack_does_not_redirect_write() {
 fn unpinnable_filenames_refused() {
     for bad in ["evil\nname.md", "back\\slash.md", "CON.md", "trailing."] {
         let dir = project();
-        fs::write(dir.join(".opencode/skills/demo").join(bad), "x").unwrap();
-        assert_eq!(code(&run(&dir, &["lock"])), Some(2), "filename {bad:?}");
+        let skill = dir.join(".opencode/skills/demo");
+        // On Windows the filesystem itself refuses most of these names at
+        // creation (invalid chars, reserved device names) or silently
+        // strips the trailing dot — the file then never exists under the
+        // bad name, which is the same protection by other means. Only
+        // assert SkillLock's refusal where the bad name really landed.
+        if fs::write(skill.join(bad), "x").is_err() {
+            continue;
+        }
+        let landed = fs::read_dir(&skill)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+            .any(|n| n == bad);
+        if landed {
+            assert_eq!(code(&run(&dir, &["lock"])), Some(2), "filename {bad:?}");
+        }
     }
 }
 
@@ -454,7 +468,10 @@ fn duplicate_flags_rejected_and_windows_chars_refused() {
     );
     for bad in ["a:b.md", "x?y.md", "a|b.md", "a<b.md"] {
         let d = project();
-        std::fs::write(d.join(".opencode/skills/demo").join(bad), "x").unwrap();
-        assert_eq!(code(&run(&d, &["lock"])), Some(2), "{bad}");
+        // Windows refuses to create these names at all; where creation
+        // succeeds (Unix), SkillLock must refuse to pin them.
+        if std::fs::write(d.join(".opencode/skills/demo").join(bad), "x").is_ok() {
+            assert_eq!(code(&run(&d, &["lock"])), Some(2), "{bad}");
+        }
     }
 }
