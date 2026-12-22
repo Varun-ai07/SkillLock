@@ -487,3 +487,18 @@ Gate: fmt clean, clippy --all-targets -D warnings clean, 103 tests
 pass, release build, dogfood verify OK. Includes Step 13 flaky-test
 fix (00963ec) in the same snapshot push (push pending approval
 card at time of writing).
+
+## Step 15 — README: problems + connect guide (2026-12-22)
+
+User asked README explain clearly all problems solved and how easily
+to connect existing coding agents. Added "Connect to your coding
+agent in 2 minutes" after See-it-refuse (exact lock/integrate/verify
+per Claude Code/Codex/OpenCode, Codex /hooks trust, --global, blocked
+output example from live OpenCode run), expanded Problems table to
+11 problem->today->solution rows (silent change, poisoning, unknown
+permissions, revocation, unpinned skills, agent self-approval,
+global skills, subfolder bypass, CI-vs-runtime, lockfile signing,
+audit evidence). Fixed stale tests badge (97->103), cross-platform
+evidence (CI green 3 OS), compare-section runtime wording. Every
+command verified against --help and run in temp sandboxes for all
+three harnesses (lock/integrate/verify OK; PATH warning noted).

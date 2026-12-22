@@ -14,13 +14,15 @@
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-2e6b57?style=flat-square&labelColor=0b1411"></a>
   <img alt="Version 0.4.0" src="https://img.shields.io/badge/version-0.4.0-b08d4f?style=flat-square&labelColor=0b1411">
   <img alt="Rust 1.74 or newer" src="https://img.shields.io/badge/rust-1.74%2B-b08d4f?style=flat-square&labelColor=0b1411">
-  <img alt="97 tests passing" src="https://img.shields.io/badge/tests-97%20passing-2e6b57?style=flat-square&labelColor=0b1411">
+  <img alt="97 tests passing" src="https://img.shields.io/badge/tests-103%20passing-2e6b57?style=flat-square&labelColor=0b1411">
   <img alt="No network, no telemetry" src="https://img.shields.io/badge/network-none-2e6b57?style=flat-square&labelColor=0b1411">
 </p>
 
 <p align="center">
   <a href="#the-problem-in-30-seconds">The problem</a> ·
   <a href="#see-it-refuse">See it refuse</a> ·
+  <a href="#connect-to-your-coding-agent-in-2-minutes">Connect your agent</a> ·
+  <a href="#problems-it-solves">Problems it solves</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#commands">Commands</a> ·
@@ -120,16 +122,93 @@ FAIL  1 issue(s) against skilllock.lock:
 
 Run the whole story yourself: `./scripts/demo.sh`
 
+## Connect to your coding agent in 2 minutes
+
+SkillLock sits in front of the agent you already use. No new agent, no
+account, no network. Install the binary ([Quickstart](#quickstart)),
+make sure `skilllock` is on your `PATH` (the hook commands call it by
+name; `integrate` warns loudly if it is not, and `--bin-path
+/absolute/path/to/skilllock` pins an absolute path instead), then pick
+your harness:
+
+**Claude Code**
+
+```sh
+skilllock audit                  # see what your skills ask for
+skilllock lock                   # pin exactly what you reviewed
+skilllock integrate claude-code  # writes .claude/settings.json hooks
+skilllock verify                 # OK = agent may load these skills
+```
+
+**Codex**
+
+```sh
+skilllock audit
+skilllock lock
+skilllock integrate codex        # writes .codex/hooks.json
+# then, inside Codex, run /hooks and approve the SkillLock hooks once —
+# Codex skips new hooks until you trust them
+skilllock verify
+```
+
+**OpenCode**
+
+```sh
+skilllock audit
+skilllock lock
+skilllock integrate opencode     # writes .opencode/plugins/skilllock.ts
+skilllock verify
+```
+
+That is the whole connection. `integrate` merges into your existing
+config — it never clobbers other hooks, refuses malformed JSON, is
+idempotent, and `--dry-run` previews the change without writing.
+
+**Skills installed globally** (outside any project) are pinned once,
+the same way:
+
+```sh
+skilllock lock --global   # pins ~/.claude/skills, ~/.agents/skills,
+                          # ~/.config/opencode/skills
+```
+
+Hooks then block unpinned global skills too (opt out per project with
+`--project-only` on the hook). Launching the agent from a subfolder
+still enforces: the nearest `skilllock.lock` is found walking upward.
+
+**What you see when it blocks.** The agent tries to load a changed,
+revoked, or unpinned skill and the harness refuses, showing the reason
+— for example in OpenCode:
+
+```console
+✗ Skill "demo-skill" failed
+Error: SkillLock blocked this: agent skills do not match the signed lockfile.
+  [changed] demo-skill — modified SKILL.md
+Review the change, then re-pin with `skilllock update --yes` (project) or `skilllock lock --global` (global).
+```
+
+A human reviews the diff and re-pins on purpose. The agent cannot do
+it for you: shell calls that invoke SkillLock's mutating commands, and
+edits to the lockfile itself, are blocked by the same gate.
+
 ## Problems it solves
 
-| Problem | What happens today | With SkillLock |
+Every row is the same shape: a problem, what happens today without a
+lockfile, and what SkillLock does about it.
+
+| Problem | What happens today | How SkillLock solves it |
 | --- | --- | --- |
-| **Silent skill changes** | A skill updates after you reviewed it; your agent follows the new text. Nobody notices. | `verify` fails with a per-file diff until a human re-pins with `update --yes`. |
-| **Unknown permissions** | A "formatter" skill quietly asks for shell, network, and your SSH keys. | `audit` grades every skill `low`–`critical` and shows the exact evidence lines. |
-| **Poisoned updates** | One compromised repo reaches every machine that installed the skill. | Hash pinning blocks the changed bytes; `revoke` kills the bad digest everywhere. |
-| **No revocation** | You learn a skill is malicious; there is no kill switch to pull. | Revocations live in the lockfile and fail verification closed, forever. |
-| **No audit evidence** | "Which skills did the agent have, exactly?" has no answer. | A deterministic, signable lockfile: names, digests, permissions, risk. |
-| **CI cannot gate it** | Pipelines check code, not the instructions the agent runs on. | `skilllock verify && skilllock audit --fail-on critical` — exit codes `0`/`1`/`2`. |
+| **Silent skill changes** | A skill updates after you reviewed it; your agent follows the new text. Nobody notices. | Every file is SHA-256-pinned. `verify` fails with a per-file diff (`[changed] … modified SKILL.md`) until a human reviews and re-pins with `update --yes`. |
+| **Supply-chain poisoning** | One compromised skill repo reaches every machine that installed it, with your shell and tokens. | Changed bytes do not match the pin, so verification and the runtime gate block them before the agent loads the skill. |
+| **Unknown permissions** | A "formatter" skill quietly asks for shell commands, network hosts, secret env vars, or credential files (`~/.ssh/id_rsa`, cloud metadata). | `audit` infers shell / network / filesystem / env / tool access per skill, grades it `low`–`critical`, and shows the exact evidence lines — before you trust it. |
+| **Known-bad skills keep loading** | You learn a skill is malicious; there is no kill switch, and copies linger on other machines. | `revoke <skill> --reason …` records the bad digest in the lockfile; verification fails closed wherever that exact skill appears. |
+| **New or unverified skills load freely** | Anyone (or any tool) can drop a folder into `.claude/skills/` and the agent picks it up unreviewed. | Skills not in the lockfile are `extra`/`unpinned`: `verify` fails and the harness gate blocks the load until a human pins them. |
+| **The agent approves its own changes** | Blocked from a tampered skill, an agent can run `skilllock update --yes` through its shell tool and re-pin the tampered version itself (found in a live model test). | Hooks/plugin block agent shell calls invoking mutating SkillLock commands (`update`, `lock`, `revoke`, `sign`, `keygen`, `integrate`) and agent edits to lockfile/trust files. Re-pinning stays a human decision. |
+| **Global skills are unpinned** | Skills in `~/.claude/skills`, `~/.agents/skills`, `~/.config/opencode/skills` load in every project, reviewed by nobody. | `skilllock lock --global` pins them once; hooks block unpinned global skills in every project. |
+| **Subfolder launch bypass** | Start the agent in `project/src/` and project-level checks that look only at the current directory miss the lockfile. | Without `--root`, the nearest `skilllock.lock` is found walking upward, so subdirectory launches still verify. |
+| **CI passes, runtime drifts** | Pipelines check the repo, but the agent on a laptop loads whatever is on disk right now. | Two gates, same lockfile: `verify` + `audit --fail-on` in CI, and `integrate` hooks that block the load inside Claude Code / Codex / OpenCode. |
+| **The lockfile itself can be edited** | Whoever changes a skill can also edit the record to bless the change. | Optional Ed25519 signing (`keygen` + `sign`): if a signature exists and does not verify, `verify` and the gate refuse to pass. |
+| **No audit evidence** | "Which skills did the agent have, exactly, and what could they ask for?" has no answer. | A deterministic, committable, signable lockfile: names, per-file digests, inferred permissions, risk grades — diffable in review. |
 
 ## How it works
 
@@ -330,9 +409,10 @@ grades `high`), and CI fails if any of them changes silently. See
 | Package lockfiles (`package-lock`, `Cargo.lock`) | For code dependencies | No | For packages | Yes |
 | **SkillLock** | **Yes — hash-pinned, fail-closed** | **Yes — graded, with evidence** | **Yes — by digest** | **Yes — exit codes + JSON** |
 
-SkillLock is not a sandbox and does not intercept tool calls at runtime;
-it pins and inspects. Pair it with a capability firewall for runtime
-enforcement.
+SkillLock is not a sandbox: its runtime gate is hook-deep (it blocks
+skill loads and self-approval through the harness's own hook/plugin
+points), it does not intercept arbitrary tool calls. Pair it with a
+capability firewall for full runtime enforcement.
 
 ## Evidence, not adjectives
 
@@ -352,7 +432,7 @@ A security tool should show its work. Measured on this codebase
 | Chaos | `kill -9` mid-lock leaves the old lockfile byte-identical; disk-full exits cleanly, no partial lockfile |
 | Oracles | Hashes match `sha256sum`; signatures verify under OpenSSL; lockfile validates against the [published JSON Schema](docs/skilllock-lock.schema.json) |
 | Binary | One static Rust binary, 1.08 MB stripped; two clean builds byte-identical; no network, no telemetry |
-| Cross-platform | Windows/macOS/musl/ARM64 targets compile-check; 3-OS CI matrix written (first public run pending) |
+| Cross-platform | CI green on Ubuntu, macOS and Windows (fmt, Clippy, 103 tests, dogfood verify/audit); musl/ARM64 targets compile-check |
 
 ## Honest limitations
 
