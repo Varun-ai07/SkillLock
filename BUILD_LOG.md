@@ -425,3 +425,65 @@ BLOCKED with [changed] reason, missing lockfile BLOCKED fail-closed,
 restored ALLOWED. Fixed plugin re-loaded in real OpenCode cleanly.
 
 Gate: fmt/clippy clean, 100 tests pass, release build, dogfood OK.
+
+## Step 13 — CI run #8 ubuntu failure: flaky hook test (2026-12-22)
+
+Run #8 (117a8fd) failed on ubuntu-latest at the Test step (exit 101);
+macOS and Windows passed. Detailed logs need GitHub sign-in, so the
+flake was reproduced locally instead: 1 of 3 full `cargo test` runs
+failed in `integrate_unknown_harness_and_hook_unknown_harness_error`.
+Root cause is in the test harness, not the product: `hook cursor`
+rejects the unknown harness before reading stdin and exits, while the
+test's `write_all("{}").unwrap()` races that exit and panics on
+BrokenPipe. Fix: `run_in` in tests/hooks.rs tolerates BrokenPipe
+specifically, other write errors still panic.
+
+Gate: fmt clean, clippy clean, hooks suite 20/20 consecutive runs pass.
+
+## Step 14 — Agent self-approval circumvention closed (2026-12-22)
+
+Live OpenCode + OpenRouter free-model test found a real bypass: clean
+run loaded demo-skill (DEMO-SKILL-LOADED-OK); after tampering, the
+plugin blocked the skill tool, but the model used bash to read
+skilllock.lock, locate the binary, run `skilllock update --yes`
+itself, re-pin the tampered skill, read SKILL.md directly, and output
+DEMO-SKILL-LOADED-OK. The gate stopped the skill load but not the
+agent approving its own change.
+
+Fix, all three harnesses: hook handler and OpenCode plugin now block
+agent shell calls invoking mutating SkillLock subcommands (update,
+lock/init, revoke, sign, keygen, integrate) — pattern-matched through
+paths, skilllock.exe, env/sudo/sh -c wrappers, and chaining — and
+block agent write/edit of skilllock.lock/.sig/.pub/.key and the
+plugin file. Read-only verify/list/audit and benign shell stay
+allowed while clean; while verification fails, shell is closed
+entirely so `cat .../SKILL.md` cannot read around the gate (read-tool
+SKILL.md gating already existed and is regression-tested). Claude
+integrate gains a PreToolUse Bash|Edit|Write|MultiEdit matcher
+(merge idempotence is now per matcher+command, so older installs gain
+the new group on re-integrate); Codex PreToolUse .* already covered
+bash, handler check applies. Heuristic limit documented in README/
+FAQ/plugin header: renamed binary or dynamically constructed
+invocation is not detected; this is not a sandbox.
+
+Evidence: 3 new regression tests (mutating variants blocked on
+claude-code/codex/opencode, benign + read-only allowed, tampered
+shell/read blocked, lockfile edit blocked, matcher + plugin template
+assertions); direct bun execution of regenerated sandbox plugin —
+tampered skill/bash-update/sh-c-lock/bash-cat/read/edit-lock all
+BLOCKED with [changed]/[self-approval] reasons, clean skill/bash/
+verify/read ALLOWED, clean bash update BLOCKED. Live re-run attempts
+(4, openrouter/free x3 + z-ai/glm-5.3:free, 170-280s timeouts) produced
+no model output this time — free-model timeouts, lockfile md5
+unchanged, verify still FAIL [changed], no DEMO-SKILL-LOADED-OK — so
+no live re-pin occurred, but a live model turn confirming the block
+message was not obtained in this round. Sandbox restored clean,
+verify OK. OpenRouter credential removed via `opencode auth logout
+openrouter OpenRouter`; `auth list` = "No authenticated
+integrations". User should still revoke the key at OpenRouter (it was
+shared in chat).
+
+Gate: fmt clean, clippy --all-targets -D warnings clean, 103 tests
+pass, release build, dogfood verify OK. Includes Step 13 flaky-test
+fix (00963ec) in the same snapshot push (push pending approval
+card at time of writing).

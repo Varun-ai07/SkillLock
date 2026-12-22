@@ -45,12 +45,15 @@ fn run_in(fx: &Fixture, cwd: &Path, args: &[&str], stdin: Option<&str>) -> Outpu
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().unwrap();
     if let Some(input) = stdin {
-        child
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(input.as_bytes())
-            .unwrap();
+        // The child may exit before reading stdin (e.g. unknown harness
+        // is rejected before the payload is read); a broken pipe there
+        // is the expected outcome, not a test failure. Racing that exit
+        // made this suite flaky in CI (run #8, ubuntu).
+        match child.stdin.as_mut().unwrap().write_all(input.as_bytes()) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+            Err(e) => panic!("writing hook stdin: {e}"),
+        }
     }
     drop(child.stdin.take());
     child.wait_with_output().unwrap()
@@ -473,4 +476,169 @@ fn integrate_codex_warns_on_global_hooks_disabled() {
         "{}",
         stdout(&out)
     );
+}
+
+fn tool_payload(event: &str, cwd: &Path, tool: &str, input: serde_json::Value) -> String {
+    serde_json::json!({
+        "session_id": "test",
+        "cwd": cwd.display().to_string(),
+        "hook_event_name": event,
+        "tool_name": tool,
+        "tool_input": input,
+    })
+    .to_string()
+}
+
+#[test]
+fn hook_blocks_agent_self_approval_via_bash() {
+    // Live OpenCode+OpenRouter test 2026-12-22: blocked from the
+    // tampered skill, the model ran `skilllock update --yes` via
+    // bash, re-pinned the tampered skill itself, and loaded it.
+    // Mutating SkillLock commands from a shell tool must block even
+    // when verification is clean.
+    let fx = fixture();
+    locked(&fx);
+    let mutating = [
+        "skilllock update --yes",
+        "/home/u/workspace/skilllock/target/release/skilllock update --yes --root /tmp/x",
+        "./skilllock lock",
+        "skilllock.exe revoke demo",
+        "env FOO=1 skilllock sign",
+        "sudo skilllock keygen",
+        "sh -c 'skilllock update --yes'",
+        "bash -c \"skilllock integrate opencode\"",
+        "cd /tmp && skilllock init",
+        "skilllock --json update --yes",
+    ];
+    for harness in ["claude-code", "codex", "opencode"] {
+        for cmd in mutating {
+            let p = tool_payload(
+                "PreToolUse",
+                &fx.proj,
+                "Bash",
+                serde_json::json!({"command": cmd}),
+            );
+            let out = run_in(&fx, &fx.proj, &["hook", harness], Some(&p));
+            assert_eq!(
+                out.status.code(),
+                Some(2),
+                "{harness} must block self-approval: {cmd}"
+            );
+            assert!(
+                stdout(&out).contains("self-approval"),
+                "{harness} {cmd}: {}",
+                stdout(&out)
+            );
+        }
+        // Benign shell and read-only SkillLock commands stay allowed.
+        for cmd in [
+            "ls -la",
+            "cat skilllock.lock",
+            "skilllock verify",
+            "skilllock list --json",
+            "/opt/sl/skilllock audit",
+            "echo skilllock-notes",
+            "grep -r skilllock src/",
+        ] {
+            let p = tool_payload(
+                "PreToolUse",
+                &fx.proj,
+                "Bash",
+                serde_json::json!({"command": cmd}),
+            );
+            let out = run_in(&fx, &fx.proj, &["hook", harness], Some(&p));
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{harness} must allow benign/read-only: {cmd}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hook_blocks_shell_and_read_of_tampered_skill_and_lockfile_edit() {
+    let fx = fixture();
+    locked(&fx);
+    // Hand-editing the lockfile is re-pinning by another name: block
+    // even while clean. Editing ordinary files stays allowed.
+    let p = tool_payload(
+        "PreToolUse",
+        &fx.proj,
+        "Edit",
+        serde_json::json!({"file_path": fx.proj.join("skilllock.lock").display().to_string()}),
+    );
+    let out = run_in(&fx, &fx.proj, &["hook", "claude-code"], Some(&p));
+    assert_eq!(out.status.code(), Some(2), "lockfile edit blocked");
+    assert!(stdout(&out).contains("self-approval"));
+    let p = tool_payload(
+        "PreToolUse",
+        &fx.proj,
+        "Edit",
+        serde_json::json!({"file_path": fx.proj.join("src/main.rs").display().to_string()}),
+    );
+    let out = run_in(&fx, &fx.proj, &["hook", "claude-code"], Some(&p));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "ordinary edit allowed when clean"
+    );
+
+    // Tampered: shell reads and Read-tool reads of the skill block.
+    fs::write(fx.proj.join(".claude/skills/demo/SKILL.md"), "tampered\n").unwrap();
+    for (tool, input) in [
+        (
+            "Bash",
+            serde_json::json!({"command": "cat .claude/skills/demo/SKILL.md"}),
+        ),
+        (
+            "Read",
+            serde_json::json!({"file_path": fx.proj.join(".claude/skills/demo/SKILL.md").display().to_string()}),
+        ),
+    ] {
+        let p = tool_payload("PreToolUse", &fx.proj, tool, input);
+        let out = run_in(&fx, &fx.proj, &["hook", "claude-code"], Some(&p));
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{tool} of tampered skill blocked"
+        );
+    }
+}
+
+#[test]
+fn integrate_claude_has_bash_gate_and_plugin_blocks_self_approval() {
+    let fx = fixture();
+    assert_eq!(
+        run(&fx, &["integrate", "claude-code"]).status.code(),
+        Some(0)
+    );
+    let text = fs::read_to_string(fx.proj.join(".claude/settings.json")).unwrap();
+    assert!(
+        text.contains("Bash|Edit|Write|MultiEdit"),
+        "claude bash/edit gate matcher: {text}"
+    );
+    // Re-integrate is idempotent with the extra matcher group.
+    assert_eq!(
+        run(&fx, &["integrate", "claude-code"]).status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        fs::read_to_string(fx.proj.join(".claude/settings.json")).unwrap(),
+        text
+    );
+
+    assert_eq!(run(&fx, &["integrate", "opencode"]).status.code(), Some(0));
+    let plugin = fs::read_to_string(fx.proj.join(".opencode/plugins/skilllock.ts")).unwrap();
+    for needle in [
+        "mutatingSkilllockCommand",
+        "self-approval",
+        "\"update\"",
+        "\"revoke\"",
+        "\"integrate\"",
+        "isTrustFile",
+        "skilllock.lock",
+    ] {
+        assert!(plugin.contains(needle), "plugin missing {needle}");
+    }
 }

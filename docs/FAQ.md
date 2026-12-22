@@ -100,6 +100,20 @@ SessionStart can only warn/inject context, and OpenCode has no session
 veto. SkillLock warns at SessionStart and hard-blocks at skill
 invocation (`PreToolUse`/`UserPromptExpansion`/plugin throw).
 
+**Can the agent just re-pin a tampered skill itself?** It tried, in a
+live OpenCode test: blocked from the skill, the model ran
+`skilllock update --yes` via its shell tool and approved its own
+change. The gate now blocks agent shell calls invoking mutating
+SkillLock commands (`update`, `lock`/`init`, `revoke`, `sign`,
+`keygen`, `integrate`) and agent edits to `skilllock.lock`/trust
+files, on Claude Code, Codex, and OpenCode. Read-only `verify`/
+`list`/`audit` stay allowed. Detection is best-effort pattern
+matching (paths, `env`/`sudo`/`sh -c` wrappers, chaining); a renamed
+binary or dynamically constructed invocation is not detected — this
+closes the direct self-approval path, it is not a sandbox. While
+verification fails, shell calls are blocked entirely so `cat
+.../SKILL.md` cannot read a tampered skill around the gate.
+
 **Why exit 2?** Exit 1 is a non-blocking warning in Claude Code/Codex
 hooks — the tool call proceeds. `skilllock hook` blocks with exit 2
 plus a deny JSON payload, and fails closed on missing/corrupt

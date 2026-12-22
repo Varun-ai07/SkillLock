@@ -272,7 +272,8 @@ skilllock integrate claude-code   # or: codex | opencode
 
 What that installs, and what happens on mismatch:
 
-- **Claude Code** — `PreToolUse` (matcher `Skill`), `UserPromptExpansion`
+- **Claude Code** — `PreToolUse` (matchers `Skill` and
+  `Bash|Edit|Write|MultiEdit`), `UserPromptExpansion`
   (typed `/skill`), and `PreSkillShellCommand` hooks in
   `.claude/settings.json`, with `"onFailure": "block"`. A changed,
   revoked, missing, or badly-signed lockfile **denies the skill load**
@@ -282,7 +283,20 @@ What that installs, and what happens on mismatch:
   `.codex/hooks.json`. Codex skips new hooks until you trust them:
   run `/hooks` in Codex and approve SkillLock once.
 - **OpenCode** — `.opencode/plugins/skilllock.ts` gates the `skill`
-  tool and `SKILL.md` reads; verification failure throws and blocks.
+  tool, `SKILL.md` reads, shell calls, and lockfile edits;
+  verification failure throws and blocks.
+
+**Agents cannot approve their own changes.** A live test caught a
+model, blocked from a tampered skill, running `skilllock update
+--yes` through its shell tool to re-pin the tampered skill itself.
+The gate now also blocks agent shell calls that invoke mutating
+SkillLock commands (`update`, `lock`/`init`, `revoke`, `sign`,
+`keygen`, `integrate` — through paths and `env`/`sudo`/`sh -c`
+wrappers) and agent edits to the lockfile/trust files, on all three
+harnesses. Read-only commands (`verify`, `list`, `audit`) stay
+allowed. Re-pinning is a human decision. This is best-effort pattern
+matching, not a sandbox: a renamed binary or dynamically constructed
+invocation is not detected.
 
 The gate is fail-closed: missing/corrupt lockfile, invalid signature,
 unpinned user-global skills, or a skill over your `--fail-on` risk
@@ -327,7 +341,7 @@ A security tool should show its work. Measured on this codebase
 
 | Check | Result |
 | --- | --- |
-| Test suite | **97 tests pass** (unit, CLI, hardening, deep, fuzz, property, hooks) |
+| Test suite | **103 tests pass** (unit, CLI, hardening, deep, fuzz, property, hooks) |
 | Fuzzing | **122,000+ mutated inputs** (lockfile, frontmatter, inference, binary runs): 0 panics, 0 bad exit codes, `--json` always valid |
 | Property tests | Invariants hold: any byte change fails verify; revoked always flagged; digests deterministic |
 | Mutation testing | 279 mutants in core logic; missed clusters got targeted tests |

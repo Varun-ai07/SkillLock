@@ -39,6 +39,115 @@ fn harness_arg(opts: &Opts, cmd: &str) -> Result<String, String> {
 struct Payload {
     event: String,
     cwd: Option<PathBuf>,
+    tool: String,
+    command: String,
+    file_path: String,
+}
+
+/// SkillLock subcommands that mutate trust state. An agent must never
+/// run these itself: live OpenCode test (2026-12-22) showed a model,
+/// blocked from loading a tampered skill, running
+/// `skilllock update --yes` via bash to re-pin the tampered skill and
+/// approve its own change. Re-pinning is a human decision.
+const MUTATING_SUBCOMMANDS: &[&str] = &[
+    "update",
+    "lock",
+    "init",
+    "revoke",
+    "sign",
+    "keygen",
+    "integrate",
+];
+
+/// Best-effort detection of a shell command invoking a mutating
+/// SkillLock subcommand, through paths (`/opt/sl/skilllock update`),
+/// wrappers (`env X=1 skilllock …`, `sudo skilllock …`,
+/// `sh -c 'skilllock update --yes'`), chaining (`cd x && skilllock
+/// lock`), and `skilllock.exe`. Read-only subcommands (verify, list,
+/// audit, doctor, check-signature, hook) are allowed. Heuristic
+/// limit: a renamed/copied binary or an interpreter one-liner that
+/// constructs the invocation dynamically is not detected — this
+/// closes the direct self-approval path, it is not a sandbox.
+pub fn mutating_skilllock_command(command: &str) -> Option<String> {
+    let lower = command.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut search_from = 0;
+    while let Some(rel) = lower[search_from..].find("skilllock") {
+        let start = search_from + rel;
+        let mut end = start + "skilllock".len();
+        if lower[end..].starts_with(".exe") {
+            end += 4;
+        }
+        // The binary name must be a whole path component: preceded by
+        // start, whitespace, a separator/quote, or a path slash; and
+        // followed by whitespace, a separator/quote, or end. This
+        // rejects e.g. `myskilllock`, `skilllock.lock`, and
+        // `skilllock-notes`.
+        let before_ok = start == 0
+            || matches!(
+                bytes[start - 1],
+                b' ' | b'\t'
+                    | b'\n'
+                    | b';'
+                    | b'&'
+                    | b'|'
+                    | b'('
+                    | b')'
+                    | b'\''
+                    | b'"'
+                    | b'`'
+                    | b'/'
+                    | b'\\'
+                    | b'='
+            );
+        let after_ok = end >= bytes.len()
+            || matches!(
+                bytes[end],
+                b' ' | b'\t' | b'\n' | b';' | b'&' | b'|' | b')' | b'\'' | b'"' | b'`'
+            );
+        if before_ok && after_ok {
+            // First non-flag token after the binary is the subcommand.
+            let rest = &lower[end..];
+            for token in rest.split(|c: char| {
+                c.is_whitespace() || matches!(c, ';' | '&' | '|' | ')' | '\'' | '"' | '`')
+            }) {
+                if token.is_empty() || token.starts_with('-') {
+                    continue;
+                }
+                if MUTATING_SUBCOMMANDS.contains(&token) {
+                    return Some(token.to_string());
+                }
+                break;
+            }
+        }
+        search_from = end;
+    }
+    None
+}
+
+/// Files whose contents are the trust decision itself. Agent write
+/// tools must not edit them directly (that is re-pinning by hand).
+fn is_trust_file(path: &str) -> bool {
+    let normalised = path.replace('\\', "/").to_ascii_lowercase();
+    let base = normalised.rsplit('/').next().unwrap_or("");
+    matches!(
+        base,
+        "skilllock.lock" | "skilllock.lock.sig" | "skilllock.pub" | "skilllock.key"
+    ) || normalised.ends_with(".opencode/plugins/skilllock.ts")
+}
+
+fn is_shell_tool(tool: &str) -> bool {
+    matches!(
+        tool.to_ascii_lowercase().as_str(),
+        "bash" | "shell" | "powershell" | "exec" | "run_command" | "terminal"
+    )
+}
+
+fn is_write_tool(tool: &str) -> bool {
+    matches!(
+        tool.to_ascii_lowercase().as_str(),
+        "edit" | "write" | "multiedit" | "notebookedit" | "patch" | "apply_patch"
+    )
 }
 
 /// Read the hook JSON payload from stdin, bounded. A malformed payload
@@ -52,6 +161,17 @@ fn read_payload() -> Payload {
         .take(1_048_576)
         .read_to_end(&mut buf);
     let value: serde_json::Value = serde_json::from_slice(&buf).unwrap_or(serde_json::Value::Null);
+    let input = value.get("tool_input");
+    let command = match input.and_then(|i| i.get("command")) {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        // Codex may pass argv-style command arrays.
+        Some(serde_json::Value::Array(parts)) => parts
+            .iter()
+            .filter_map(|p| p.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => String::new(),
+    };
     Payload {
         event: value
             .get("hook_event_name")
@@ -63,6 +183,21 @@ fn read_payload() -> Payload {
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
             .map(PathBuf::from),
+        tool: value
+            .get("tool_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        command,
+        file_path: input
+            .and_then(|i| {
+                i.get("file_path")
+                    .or_else(|| i.get("filePath"))
+                    .or_else(|| i.get("path"))
+            })
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
     }
 }
 
@@ -181,11 +316,40 @@ pub fn cmd_hook(opts: &Opts) -> Result<i32, String> {
             opts.root = cwd.clone();
         }
     }
-    let reasons = block_reasons(&opts);
+    // Self-approval gate first, regardless of verification state: an
+    // agent running a mutating SkillLock command (or hand-editing the
+    // lockfile) approves its own changes. Only a human re-pins.
+    let mut self_approval: Vec<String> = Vec::new();
+    if is_shell_tool(&payload.tool) {
+        if let Some(sub) = mutating_skilllock_command(&payload.command) {
+            self_approval.push(format!(
+                "[self-approval] agents must not run `skilllock {sub}`; re-pinning, revoking, signing, or integrating is a human decision. Ask the user to review and run it themselves."
+            ));
+        }
+    }
+    if is_write_tool(&payload.tool) && is_trust_file(&payload.file_path) {
+        self_approval.push(format!(
+            "[self-approval] agents must not edit {} directly; the lockfile is the trust decision. Ask the user to review and re-pin themselves.",
+            payload.file_path
+        ));
+    }
+    let reasons = if self_approval.is_empty() {
+        block_reasons(&opts)
+    } else {
+        self_approval
+    };
     if reasons.is_empty() {
         return Ok(0);
     }
-    let reason = reason_text(&reasons);
+    let reason = if reasons.iter().all(|r| r.starts_with("[self-approval]")) {
+        let mut text = String::from("SkillLock blocked this:\n");
+        for r in &reasons {
+            text.push_str(&format!("  {}\n", clean(r)));
+        }
+        text.trim_end().to_string()
+    } else {
+        reason_text(&reasons)
+    };
     eprintln!("{}", clean(&reason));
     match (harness.as_str(), payload.event.as_str()) {
         ("opencode", _) => {
@@ -343,14 +507,18 @@ fn merge_hooks(
         let groups = groups.as_array_mut().ok_or_else(|| {
             format!("existing hooks.{event} is not an array; refusing to modify it")
         })?;
+        // Idempotence is per (matcher, command): an older install
+        // with a narrower matcher must gain new matcher groups on
+        // re-integrate, not be treated as already complete.
         let already = groups.iter().any(|g| {
-            g.get("hooks")
-                .and_then(|h| h.as_array())
-                .map(|hs| {
-                    hs.iter()
-                        .any(|h| h.get("command").and_then(|c| c.as_str()) == Some(command))
-                })
-                .unwrap_or(false)
+            g.get("matcher").and_then(|m| m.as_str()) == *matcher
+                && g.get("hooks")
+                    .and_then(|h| h.as_array())
+                    .map(|hs| {
+                        hs.iter()
+                            .any(|h| h.get("command").and_then(|c| c.as_str()) == Some(command))
+                    })
+                    .unwrap_or(false)
         });
         if already {
             continue;
@@ -415,8 +583,16 @@ fn write_config(path: &Path, value: &serde_json::Value, dry_run: bool) -> Result
 
 const OPENCODE_PLUGIN: &str = r#"// SkillLock gate for OpenCode — generated by `skilllock integrate opencode`.
 // Blocks the `skill` tool (and reads of SKILL.md files) when skills do not
-// match the signed lockfile. Throwing in tool.execute.before is OpenCode's
-// documented blocking mechanism (V1 and V2).
+// match the signed lockfile, and blocks agent self-approval: shell calls
+// running mutating SkillLock commands (`skilllock update --yes`, lock,
+// revoke, sign, keygen, integrate) or hand-editing the lockfile. A live
+// test showed a model re-pinning a tampered skill itself via bash;
+// re-pinning is a human decision. Detection is best-effort pattern
+// matching (paths, env/sudo/sh -c wrappers, chaining); a renamed binary
+// or dynamically constructed invocation is not detected — this closes
+// the direct path, it is not a sandbox. Throwing in
+// tool.execute.before is OpenCode's documented blocking mechanism
+// (V1 and V2).
 import { spawn } from "node:child_process"
 
 function verify(directory) {
@@ -451,11 +627,63 @@ function verify(directory) {
   })
 }
 
+const MUTATING = ["update", "lock", "init", "revoke", "sign", "keygen", "integrate"]
+
+function mutatingSkilllockCommand(command) {
+  const lower = String(command || "").toLowerCase()
+  const re = /(^|[\s;&|()'"`=])([^\s;&|()'"`]*[/\\])?skilllock(\.exe)?(?=$|[\s;&|()'"`])/g
+  let m
+  while ((m = re.exec(lower)) !== null) {
+    const rest = lower.slice(m.index + m[0].length)
+    for (const token of rest.split(/[\s;&|()'"`]+/)) {
+      if (!token || token.startsWith("-")) continue
+      if (MUTATING.includes(token)) return token
+      break
+    }
+  }
+  return null
+}
+
+function isTrustFile(path) {
+  const normalised = String(path || "").replace(/\\/g, "/").toLowerCase()
+  const base = normalised.split("/").pop()
+  return (
+    ["skilllock.lock", "skilllock.lock.sig", "skilllock.pub", "skilllock.key"].includes(base) ||
+    normalised.endsWith(".opencode/plugins/skilllock.ts")
+  )
+}
+
 async function gate(directory, tool, args) {
-  const isSkill = tool === "skill"
+  const name = String(tool || "").toLowerCase()
   const path = String((args && (args.filePath || args.file_path || args.path)) || "")
-  const isSkillFile = /(^|[/\\])SKILL\.md$/.test(path) || path.includes("/skills/")
-  if (!isSkill && !isSkillFile) return
+  const isSkillFile =
+    /(^|[/\\])SKILL\.md$/i.test(path) || /[/\\]skills[/\\]/.test(path)
+  if (name === "bash" || name === "shell") {
+    const sub = mutatingSkilllockCommand(args && args.command)
+    if (sub) {
+      throw new Error(
+        `SkillLock blocked this: [self-approval] agents must not run \`skilllock ${sub}\`; ` +
+          "re-pinning, revoking, signing, or integrating is a human decision. " +
+          "Ask the user to review and run it themselves.",
+      )
+    }
+    // While verification fails, shell is closed entirely: otherwise
+    // `cat .../SKILL.md` reads the tampered skill around the gate.
+    const reason = await verify(directory)
+    if (reason) throw new Error(reason)
+    return
+  }
+  if (["edit", "write", "multiedit", "patch", "apply_patch"].includes(name)) {
+    if (isTrustFile(path)) {
+      throw new Error(
+        "SkillLock blocked this: [self-approval] agents must not edit the " +
+          "lockfile/trust files directly; ask the user to review and re-pin themselves.",
+      )
+    }
+    if (!isSkillFile) return
+  } else if (name !== "skill" && !(name === "read" && isSkillFile)) {
+    return
+  }
   const reason = await verify(directory)
   if (reason) throw new Error(reason)
 }
@@ -524,6 +752,16 @@ pub fn cmd_integrate(opts: &Opts) -> Result<i32, String> {
                         Some("Skill"),
                         &format!("{bin} hook claude-code"),
                     ),
+                    // Bash gate: blocks agent self-approval
+                    // (`skilllock update --yes` via shell) and, while
+                    // verification fails, shell reads of skill files.
+                    // Edit/Write gate: blocks hand-editing the
+                    // lockfile/trust files.
+                    (
+                        "PreToolUse",
+                        Some("Bash|Edit|Write|MultiEdit"),
+                        &format!("{bin} hook claude-code"),
+                    ),
                     (
                         "UserPromptExpansion",
                         None,
@@ -546,7 +784,7 @@ pub fn cmd_integrate(opts: &Opts) -> Result<i32, String> {
                 ));
             }
             lines.push(
-                "Claude Code: SessionStart warns, PreToolUse(Skill) + UserPromptExpansion + PreSkillShellCommand hard-block. onFailure=block needs Claude Code v2.1.295+; older versions fail open if the hook itself crashes."
+                "Claude Code: SessionStart warns; PreToolUse(Skill), PreToolUse(Bash|Edit|Write|MultiEdit), UserPromptExpansion + PreSkillShellCommand hard-block. Agents cannot re-pin via shell or hand-edit the lockfile (self-approval gate). onFailure=block needs Claude Code v2.1.295+; older versions fail open if the hook itself crashes."
                     .into(),
             );
         }
@@ -638,7 +876,7 @@ pub fn cmd_integrate(opts: &Opts) -> Result<i32, String> {
                 lines.push(format!("wrote {}", path.display()));
             }
             lines.push(
-                "OpenCode: plugin gates the skill tool + SKILL.md reads; there is no session-start veto in OpenCode. Note: this plugin file lives outside the skill roots, so pin skills after integrating."
+                "OpenCode: plugin gates the skill tool, SKILL.md reads, shell self-approval (`skilllock update` etc.), and lockfile edits; there is no session-start veto in OpenCode. Note: this plugin file lives outside the skill roots, so pin skills after integrating."
                     .into(),
             );
         }
