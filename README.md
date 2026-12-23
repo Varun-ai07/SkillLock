@@ -14,7 +14,7 @@
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-2e6b57?style=flat-square&labelColor=0b1411"></a>
   <img alt="Version 0.4.0" src="https://img.shields.io/badge/version-0.4.0-b08d4f?style=flat-square&labelColor=0b1411">
   <img alt="Rust 1.74 or newer" src="https://img.shields.io/badge/rust-1.74%2B-b08d4f?style=flat-square&labelColor=0b1411">
-  <img alt="97 tests passing" src="https://img.shields.io/badge/tests-103%20passing-2e6b57?style=flat-square&labelColor=0b1411">
+  <img alt="106 tests passing" src="https://img.shields.io/badge/tests-106%20passing-2e6b57?style=flat-square&labelColor=0b1411">
   <img alt="No network, no telemetry" src="https://img.shields.io/badge/network-none-2e6b57?style=flat-square&labelColor=0b1411">
 </p>
 
@@ -421,7 +421,7 @@ A security tool should show its work. Measured on this codebase
 
 | Check | Result |
 | --- | --- |
-| Test suite | **103 tests pass** (unit, CLI, hardening, deep, fuzz, property, hooks) |
+| Test suite | **106 tests pass** (unit, CLI, hardening, deep, fuzz, property, hooks) |
 | Fuzzing | **122,000+ mutated inputs** (lockfile, frontmatter, inference, binary runs): 0 panics, 0 bad exit codes, `--json` always valid |
 | Property tests | Invariants hold: any byte change fails verify; revoked always flagged; digests deterministic |
 | Mutation testing | 279 mutants in core logic; missed clusters got targeted tests |
@@ -432,7 +432,7 @@ A security tool should show its work. Measured on this codebase
 | Chaos | `kill -9` mid-lock leaves the old lockfile byte-identical; disk-full exits cleanly, no partial lockfile |
 | Oracles | Hashes match `sha256sum`; signatures verify under OpenSSL; lockfile validates against the [published JSON Schema](docs/skilllock-lock.schema.json) |
 | Binary | One static Rust binary, 1.08 MB stripped; two clean builds byte-identical; no network, no telemetry |
-| Cross-platform | CI green on Ubuntu, macOS and Windows (fmt, Clippy, 103 tests, dogfood verify/audit); musl/ARM64 targets compile-check |
+| Cross-platform | CI green on Ubuntu, macOS and Windows (fmt, Clippy, 103 tests at last CI run, dogfood verify/audit); musl/ARM64 targets compile-check |
 
 ## Honest limitations
 

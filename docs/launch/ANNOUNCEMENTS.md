@@ -1,4 +1,15 @@
-# SkillLock launch announcement drafts
+# SkillLock launch announcement drafts (v0.4.0)
+
+> **Current launch pack:** the 5-platform sequence from the launch
+> reels — Reddit r/SideProject, Hacker News Show HN, Product Hunt,
+> Indie Hackers, Uneed — lives in
+> `~/workspace/your_files/skilllock/launch-posts/` (schedule, rules
+> checked 2026-12-23, one file per platform). Gate: fix the GitHub
+> release first (tag is currently `0.0.0`, no binaries; `v0.4.0`
+> tag + verified assets before any post). v0.4 story: runtime
+> enforcement inside Claude Code/Codex/OpenCode + self-approval
+> gate found in a live model test. 103 tests, CI green
+> Ubuntu/macOS/Windows.
 
 Honest-copy rules for every draft below: no invented users, stars,
 testimonials, or benchmarks beyond `BUILD_LOG.md`; no "prevents attacks"
@@ -7,11 +18,15 @@ exactly and *estimates permission risk* heuristically; state pre-1.0 and
 no registry yet; never ask for upvotes anywhere — ask people to try it
 and give feedback.
 
-> **Authorship warning (read first).** Hacker News, r/programming,
-> r/rust, and dev.to restrict or ban LLM-written launch copy. These
-> drafts are scaffolding: rewrite them in your own words before posting
-> there, and disclose AI assistance where the venue requires it
-> (dev.to/Hashnode). Replies in those threads must also be your own.
+> **Authorship warning (read first).** Hacker News bans LLM-generated
+> **or LLM-edited** submission text and comments ("not even a tiny
+> bit", guidelines + moderator note checked 2026-12-22) — the Show HN
+> draft below is scaffolding only; hand-write every word and reply,
+> and do not ask an LLM to polish your draft. Reddit sitewide allows
+> AI content only with disclosure; r/programming, r/rust, and dev.to
+> restrict or ban LLM-written launch copy. Product Hunt badges
+> suspected AI comments "Likely AI". Rewrite in your own words and
+> disclose AI assistance where the venue requires it.
 
 Repo: https://github.com/Varun-ai07/SkillLock — verify each venue's current
 rules the week you post; they changed repeatedly through 2026.
@@ -31,7 +46,8 @@ Alternates:
 - `Show HN: SkillLock, pin Claude Code skills by SHA-256 in CI`
 - `Show HN: A Rust CLI that fails CI when an agent skill changes`
 
-**First comment (rewrite by hand):**
+**First comment (scaffolding only — hand-write yours; add the v0.4
+runtime gate + self-approval story, see launch pack file 02):**
 
 > I kept installing skills for my coding agent from GitHub and realised
 > nothing recorded what I'd actually approved. If a skill's SKILL.md
@@ -134,11 +150,12 @@ Weekly-thread draft (rewrite by hand):
 
 > SkillLock — a signed lockfile for AI agent skills (Claude Code /
 > Codex / OpenCode): SHA-256 pinning, permission audit with risk
-> grades, CI verify that fails on silent change, revocation. The
-> interesting Rust parts were the hostile-filesystem cases: planted
-> symlinks redirecting atomic writes, path aliasing destroying keys,
-> signature downgrade. 86 tests, ~122k fuzz inputs. Pre-1.0, feedback
-> welcome: https://github.com/Varun-ai07/SkillLock
+> grades, CI verify that fails on silent change, revocation, and a
+> runtime gate inside the harness. The interesting Rust parts were
+> the hostile-filesystem cases: planted symlinks redirecting atomic
+> writes, path aliasing destroying keys, signature downgrade.
+> 103 tests, ~122k fuzz inputs. Pre-1.0, feedback welcome:
+> https://github.com/Varun-ai07/SkillLock
 
 ## Reddit r/programming — no launch post; technical write-up only
 
@@ -160,13 +177,17 @@ preview); ≤3 tags; maker first comment pinned; never ask for upvotes.
 CLI/OSS is eligible but secondary fit — expect positioning feedback.
 
 - **Name:** SkillLock
-- **Tagline:** `Package-lock for AI agent skills, verified in CI` (48 chars)
+- **Tagline:** `Package-lock for AI agent skills, blocked at runtime` (52 chars)
 - **Description:** Your coding agent loads skills from GitHub with no
   pin and no permission review — and nothing notices when they change.
-  SkillLock fingerprints every skill file, grades the permissions each
-  skill asks for with evidence, and fails CI on any silent change.
-  Revoke a known-bad skill once; it fails everywhere. One static Rust
-  binary, no network, no telemetry.
+  SkillLock fingerprints every skill file (SHA-256), grades the
+  permissions each skill asks for with evidence, fails CI on silent
+  change, and blocks changed/revoked/unpinned skills inside Claude
+  Code, Codex and OpenCode. It even blocks the agent re-pinning a
+  tampered skill itself. One Rust binary, no network, no telemetry.
+  (442/500 chars. Personal account, ~1-week new-account wait, launch
+  12:01 AM Pacific; Thu/Fri better odds than crowded Tuesday in 2026
+  data. Full plan: launch pack file 03.)
 - **First comment (rewrite in your voice):** who you are, why you built
   it (unpinned skills, silent change, agent runs with your tokens),
   the three verbs that matter (pin, verify, revoke), who it's for
@@ -201,6 +222,33 @@ lockfile that notices." (≤128 chars)
 5. Verification beyond unit tests: fuzzing, property invariants,
    mutation testing, chaos runs — numbers with method.
 6. Honest limitations and roadmap: heuristic audit, no registry/PKI
-   yet, first multi-OS CI proof pending.
+   yet, pattern-based self-approval gate, Codex `/hooks` trust step.
 7. Try it: install, `audit` your skills, report grades/feedback.
    One repo link. Set canonical URL if cross-posting.
+
+---
+
+## Reddit r/SideProject — first feedback post
+
+Self-promotion is the point of the sub; title format
+`[SkillLock] - [short description]`. Reddit sitewide: disclose AI
+drafting or hand-write; never ask votes; new accounts can be
+spam-filtered, so comment genuinely first. Full post + timing:
+launch pack file 01. Planned after release fix, Tue/Wed ~20:00 IST.
+
+## Indie Hackers — lesson post + product page
+
+New accounts must comment before posting (no published threshold);
+create account early. Forum post is lesson-led, product name out of
+the title ("My coding agent approved its own tampered skill…"),
+link once, late; product page for permanence; update for Build
+Board. $0/open-source stated plainly. Full draft: launch pack file 04.
+
+## Uneed — blocked until own-domain landing page
+
+Uneed rejects code-repository links and shared subdomains for the
+free line; needs a landing page on its own domain. Free queue
+≥50 days with score thresholds (<10 unpublished, ≥20 do-follow);
+Skip the Waiting Line $39.99 picks a Tue–Thu date with permanent
+do-follow. Do not submit the GitHub URL. Fields ready in launch
+pack file 05 once the domain decision is made.

@@ -502,3 +502,29 @@ audit evidence). Fixed stale tests badge (97->103), cross-platform
 evidence (CI green 3 OS), compare-section runtime wording. Every
 command verified against --help and run in temp sandboxes for all
 three harnesses (lock/integrate/verify OK; PATH warning noted).
+
+## Step 16 — LeaderboardCoup audit + evasion hardening (2026-12-23)
+
+Morning: harmless replica of JFrog's 21 Dec LeaderboardCoup pattern
+(run-on-install script + bundled node_modules helper + encoded blob)
+graded [low]; fixed in 202537d (105 tests), push awaiting owner
+decision before the v0.4.0 release fix.
+
+Evening adversarial pass against that fix: 8 synthetic variants run
+through the real binary. Three evasions graded [medium] with audit
+exit 0 (bare `node ./scripts/doctor.mjs` setup step with no "run"
+word; PowerShell `scripts\setup.ps1`; vendor/ helper + eval), and a
+hex-encoded blob under-graded [high]. Hardened `src/permissions.rs`:
+run-on-install now matches shape (interpreter/script reference +
+install/urgency/no-consent context, Windows separators normalised),
+bundled-deps covers vendor/ and similar dirs, encoded detection
+covers hex blobs, split concatenated literals, eval/new Function.
+Control preserved: a script the user explicitly asks to run stays
+[medium]; clean skill stays [low].
+
+Evidence: new unit test `leaderboardcoup_evasions_are_critical`
+(5 cases + control) failed before, passes after; all 8 variants now
+[critical] exit 1 via the built binary, controls unchanged. Full
+suite 106/106, fmt + clippy --all-targets -D warnings clean. Local
+only; not pushed. Heuristic limit unchanged: audit is evidence, not
+a guarantee — a first-install malicious skill can still be locked.
